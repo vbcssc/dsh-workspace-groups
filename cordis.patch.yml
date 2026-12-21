@@ -1,0 +1,5 @@
+# Bundle layer: insert this plugin row into the composed profile tree.
+- insert:
+    - id: workspace-groups
+      name: dsh-workspace-groups
+      config: {}

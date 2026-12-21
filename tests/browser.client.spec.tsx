@@ -1,0 +1,456 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { WorkspaceGroupsBrowser } from "../src/client/components/Browser.tsx"
+import { SearchResults } from "../src/client/components/SearchResults.tsx"
+import { STYLES } from "../src/client/styles.ts"
+import type { BrowserActions, BrowserProps, WorkspaceSnapshotLike } from "../src/client/contract.ts"
+import type { GroupControllerSnapshot } from "../src/client/controller.ts"
+import type { GroupState } from "../src/protocol.ts"
+import { INITIAL_UI_STATE, type UiState } from "../src/client/ui-store.ts"
+import type { ViewState } from "../src/client/view-store.ts"
+import type { SearchResultNode, SessionListLike, SessionStatusLike } from "../src/client/tree.ts"
+import { WATERMARK_SHOW_ALL, groupWatermarkKey } from "../src/client/tree.ts"
+import {
+  createActions, emptyStatuses, selectorHook, sessionFixture, sessionList, translate,
+  viewFixture, workspaceFixture, workspaceSnapshot,
+} from "./helpers.ts"
+
+const t = translate()
+
+const baseState: GroupState = {
+  version: 1,
+  revision: 1,
+  workspaces: { w1: { groups: [{ id: "g1", name: "Work", sessionIds: ["s1"] }] } },
+}
+
+interface RenderOptions {
+  readonly wide?: boolean
+  readonly expandSidebar?: () => void
+  readonly sessions?: SessionListLike
+  readonly statuses?: ReadonlyMap<string, SessionStatusLike>
+  readonly workspaceSet?: WorkspaceSnapshotLike
+  readonly view?: ViewState
+  readonly ui?: UiState
+  readonly controller?: GroupControllerSnapshot
+  readonly actions?: BrowserActions
+}
+
+function renderBrowser(options: RenderOptions = {}) {
+  const actions = options.actions ?? createActions()
+  const sessions = options.sessions ?? sessionList(
+    sessionFixture("s1", "First session", 1000),
+    sessionFixture("s2", "Second session", 2000),
+    sessionFixture("s3", "Archived one", 300),
+  )
+  const workspaceSet = options.workspaceSet ?? workspaceSnapshot(
+    [workspaceFixture("w1", "Alpha", ["s1", "s2", "s3"])],
+    { archivedSessionIds: ["s3"] },
+  )
+  const view = options.view ?? viewFixture()
+  const ui = options.ui ?? INITIAL_UI_STATE
+  const controller = options.controller ?? { status: "ready", state: baseState, revision: 1, error: null }
+  const props: BrowserProps = {
+    wide: options.wide ?? true,
+    expandSidebar: options.expandSidebar ?? (() => {}),
+    useSectionScroller: () => ({ bindScrollerRef: (_element: HTMLElement | null) => {} }),
+    useSessions: selectorHook(sessions),
+    useSessionStatus: selectorHook(options.statuses ?? emptyStatuses()),
+    useWorkspaces: selectorHook(workspaceSet),
+    t,
+    actions,
+    useGroups: selectorHook(controller),
+    useView: selectorHook(view),
+    useUi: selectorHook(ui),
+  }
+  const result = render(<WorkspaceGroupsBrowser {...props} />)
+  return { ...result, actions, controller, view, ui, sessions, workspaceSet }
+}
+
+function mustQuery<T extends Element>(container: HTMLElement, selector: string): T {
+  const found = container.querySelector<T>(selector)
+  if (found === null) throw new Error(`missing element: ${selector}`)
+  return found
+}
+
+function dragData() {
+  const store = new Map<string, string>()
+  return {
+    effectAllowed: "none",
+    dropEffect: "none",
+    setData(type: string, value: string) { store.set(type, value) },
+    getData(type: string) { return store.get(type) ?? "" },
+  }
+}
+
+afterEach(() => {
+  cleanup()
+})
+
+describe("WorkspaceGroupsBrowser", () => {
+  it("renders only a rail expand button when narrow", () => {
+    const expandSidebar = vi.fn()
+    const { container } = renderBrowser({ wide: false, expandSidebar })
+    expect(container.querySelector(".dsh-wg-rail")).not.toBeNull()
+    expect(container.querySelector(".dsh-wg-wsrow")).toBeNull()
+    fireEvent.click(screen.getByRole("button", { name: t("expandSidebar") }))
+    expect(expandSidebar).toHaveBeenCalledTimes(1)
+  })
+
+  it("renders the workspace -> group -> session tree with ungrouped sessions", () => {
+    const { container, actions } = renderBrowser()
+    const workspaceRow = mustQuery<HTMLDivElement>(container, '.dsh-wg-wsrow[data-workspace-id="w1"]')
+    expect(workspaceRow.textContent).toContain("Alpha")
+    expect(workspaceRow.getAttribute("aria-expanded")).toBe("true")
+    const group = mustQuery<HTMLDivElement>(container, '.dsh-wg-section[data-group-id="g1"]')
+    expect(group.querySelector(".dsh-wg-grouprow")?.textContent).toContain("Work")
+    expect(group.querySelector('[data-session-id="s1"]')?.textContent).toContain("First session")
+    const ungrouped = mustQuery<HTMLDivElement>(container, ".dsh-wg-ungroupedrow")
+    expect(ungrouped.textContent).toContain(t("ungrouped"))
+    expect(container.querySelector('[data-session-id="s2"]')?.textContent).toContain("Second session")
+    expect(container.querySelector('[data-session-id="s3"]')).toBeNull()
+    fireEvent.click(mustQuery<HTMLElement>(container, '[data-session-id="s1"]'))
+    expect(actions.openSession).toHaveBeenCalledWith("s1", false)
+    fireEvent.click(ungrouped)
+    expect(actions.toggleUngroupedCollapsed).toHaveBeenCalled()
+    fireEvent.click(mustQuery<HTMLElement>(container, '.dsh-wg-grouprow'))
+    expect(actions.toggleGroupCollapsed).toHaveBeenCalledWith("g1")
+    fireEvent.click(workspaceRow)
+    expect(actions.toggleWorkspaceExpanded).toHaveBeenCalledWith("w1")
+  })
+
+  it("marks unread completions green and failures red with failures taking precedence", () => {
+    const statuses = new Map<string, SessionStatusLike>([
+      ["s1", { completionUnread: true, completionFailed: false }],
+      ["s2", { completionUnread: true, completionFailed: true }],
+    ])
+    const { container } = renderBrowser({ statuses })
+    const dot = (id: string): HTMLElement => mustQuery<HTMLElement>(container, `[data-session-id="${id}"] .dsh-wg-dot`)
+    expect(dot("s1").className).toContain("completed")
+    expect(dot("s1").getAttribute("title")).toBe(t("status.completed"))
+    expect(dot("s2").className).toContain("failed")
+    expect(dot("s2").getAttribute("title")).toBe(t("status.failed"))
+    expect(STYLES).toContain(".dsh-wg-dot.completed {\n  background: var(--dsw-alias-state-success-primary);")
+    expect(STYLES).toContain(".dsh-wg-dot.failed {\n  background: var(--dsw-alias-state-error-primary);")
+  })
+
+  it("marks failed search results as failed rather than completed", () => {
+    const item = (id: string, failed: boolean): SearchResultNode => ({
+      id, title: id, workspaceLabel: "Alpha", groupLabel: null, workspaceId: "w1",
+      running: false, runningSubagentCount: 0, completed: true, failed, archived: false,
+    })
+    const view = render(
+      <SearchResults
+        pending={false}
+        error={null}
+        results={{ items: [item("ok", false), item("bad", true)], hasMore: false }}
+        limit={20}
+        t={t}
+        onOpen={() => {}}
+        onMenu={() => {}}
+      />,
+    )
+    const dots = view.container.querySelectorAll(".dsh-wg-searchresult .dsh-wg-dot")
+    expect(dots[0]?.className).toBe("dsh-wg-dot completed")
+    expect(dots[1]?.className).toBe("dsh-wg-dot failed")
+  })
+
+  it("shows archived sessions when filtered and passes the archived flag on open", () => {
+    const { container, actions } = renderBrowser({ view: viewFixture({ archivedFilter: "show" }) })
+    const archivedRow = mustQuery<HTMLElement>(container, '[data-session-id="s3"]')
+    expect(archivedRow.className).toContain("archived")
+    fireEvent.click(archivedRow)
+    expect(actions.openSession).toHaveBeenCalledWith("s3", true)
+    const filterButton = screen.getByRole("button", { name: t("archivedFilter.label") })
+    expect(filterButton.className).toContain("dsh-wg-active")
+  })
+
+  it("wires toolbar, row hover actions and context-menu openings", async () => {
+    const { container, actions } = renderBrowser()
+    const workspaceRow = mustQuery<HTMLElement>(container, '.dsh-wg-wsrow[data-workspace-id="w1"]')
+    const newSessionButton = workspaceRow.querySelector('button[aria-label="' + t("newSession") + '"]')
+    if (newSessionButton === null) throw new Error("missing new session button")
+    fireEvent.click(newSessionButton)
+    expect(actions.startSession).toHaveBeenCalledWith("w1")
+    expect(actions.toggleWorkspaceExpanded).not.toHaveBeenCalled()
+    const workspaceMore = workspaceRow.querySelector('button[aria-label="' + t("actions.workspace", { name: "Alpha" }) + '"]')
+    if (workspaceMore === null) throw new Error("missing workspace menu button")
+    fireEvent.click(workspaceMore)
+    expect(actions.openWorkspaceMenu).toHaveBeenCalledWith("w1", expect.any(Object))
+    fireEvent.contextMenu(workspaceRow, { clientX: 11, clientY: 22 })
+    expect(actions.openWorkspaceMenu).toHaveBeenLastCalledWith("w1", { x: 11, y: 22 })
+
+    const group = mustQuery<HTMLElement>(container, '.dsh-wg-section[data-group-id="g1"]')
+    const groupNew = group.querySelector('button[aria-label="' + t("newSessionInGroup") + '"]')
+    if (groupNew === null) throw new Error("missing group new session button")
+    fireEvent.click(groupNew)
+    expect(actions.createSessionInGroup).toHaveBeenCalledWith("w1", "g1")
+    const groupMore = group.querySelector('button[aria-label="' + t("actions.group", { name: "Work" }) + '"]')
+    if (groupMore === null) throw new Error("missing group menu button")
+    fireEvent.click(groupMore)
+    expect(actions.openGroupMenu).toHaveBeenCalledWith("w1", "g1", "Work", expect.any(Object))
+    fireEvent.contextMenu(mustQuery<HTMLElement>(container, ".dsh-wg-grouprow"), { clientX: 31, clientY: 32 })
+    expect(actions.openGroupMenu).toHaveBeenLastCalledWith("w1", "g1", "Work", { x: 31, y: 32 })
+
+    const row = mustQuery<HTMLElement>(container, '[data-session-id="s1"]')
+    fireEvent.contextMenu(row, { clientX: 41, clientY: 42 })
+    expect(actions.openSessionMenu).toHaveBeenLastCalledWith("s1", "First session", { x: 41, y: 42 })
+    const sessionMore = row.querySelector('button[aria-label="' + t("actions.session", { name: "First session" }) + '"]')
+    if (sessionMore === null) throw new Error("missing session menu button")
+    fireEvent.click(sessionMore)
+    expect(actions.openSessionMenu).toHaveBeenCalledWith("s1", "First session", expect.any(Object))
+
+    fireEvent.click(screen.getByRole("button", { name: t("archivedFilter.label") }))
+    expect(actions.openFilterMenu).toHaveBeenCalledWith(expect.any(Object))
+    fireEvent.click(screen.getByRole("button", { name: t("addWorkspace") }))
+    await waitFor(() => { expect(actions.addWorkspace).toHaveBeenCalled() })
+  })
+
+  it("submits an inline new group on Enter and cancels on Escape", async () => {
+    const actions = createActions()
+    vi.mocked(actions.createGroup).mockResolvedValueOnce(true)
+    const ui: UiState = { ...INITIAL_UI_STATE, pendingNewGroupWorkspaceId: "w1" }
+    const first = renderBrowser({ actions, ui })
+    const input = screen.getByLabelText(t("groupNamePlaceholder"))
+    fireEvent.change(input, { target: { value: "Beta" } })
+    fireEvent.keyDown(input, { key: "Enter" })
+    await waitFor(() => { expect(actions.createGroup).toHaveBeenCalledWith("w1", "Beta") })
+    await waitFor(() => { expect(actions.closeNewGroup).toHaveBeenCalled() })
+    first.unmount()
+
+    const secondActions = createActions()
+    renderBrowser({ actions: secondActions, ui })
+    fireEvent.keyDown(screen.getByLabelText(t("groupNamePlaceholder")), { key: "Escape" })
+    expect(secondActions.closeNewGroup).toHaveBeenCalled()
+    expect(secondActions.createGroup).not.toHaveBeenCalled()
+  })
+
+  it("renames a group inline", async () => {
+    const actions = createActions()
+    vi.mocked(actions.renameGroup).mockResolvedValueOnce(true)
+    const ui: UiState = {
+      ...INITIAL_UI_STATE,
+      pendingRenameGroup: { workspaceId: "w1", groupId: "g1", name: "Work" },
+    }
+    renderBrowser({ actions, ui })
+    const input = screen.getByLabelText(t("groupNamePlaceholder"))
+    expect((input as HTMLInputElement).value).toBe("Work")
+    fireEvent.change(input, { target: { value: "Renamed" } })
+    fireEvent.keyDown(input, { key: "Enter" })
+    await waitFor(() => { expect(actions.renameGroup).toHaveBeenCalledWith("w1", "g1", "Renamed") })
+    await waitFor(() => { expect(actions.closeGroupRename).toHaveBeenCalled() })
+  })
+
+  it("edits a workspace title and confirms deletion inline", async () => {
+    const actions = createActions()
+    vi.mocked(actions.renameWorkspace).mockResolvedValueOnce(true)
+    const renameUi: UiState = { ...INITIAL_UI_STATE, pendingRenameWorkspaceId: "w1" }
+    const first = renderBrowser({ actions, ui: renameUi })
+    const input = screen.getByLabelText(t("workspaceNamePlaceholder"))
+    expect((input as HTMLInputElement).value).toBe("Alpha")
+    fireEvent.change(input, { target: { value: "Gamma" } })
+    fireEvent.keyDown(input, { key: "Enter" })
+    await waitFor(() => { expect(actions.renameWorkspace).toHaveBeenCalledWith("w1", "Gamma") })
+    await waitFor(() => { expect(actions.closeWorkspaceEditors).toHaveBeenCalled() })
+    first.unmount()
+
+    const deleteActions = createActions()
+    vi.mocked(deleteActions.deleteWorkspace).mockResolvedValueOnce(true)
+    const deleteUi: UiState = { ...INITIAL_UI_STATE, pendingDeleteWorkspaceId: "w1" }
+    renderBrowser({ actions: deleteActions, ui: deleteUi })
+    expect(screen.getByText(t("deleteWorkspaceDesc", { name: "Alpha" }))).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: t("deleteWorkspace") }))
+    await waitFor(() => { expect(deleteActions.deleteWorkspace).toHaveBeenCalledWith("w1") })
+    await waitFor(() => { expect(deleteActions.closeWorkspaceEditors).toHaveBeenCalled() })
+  })
+
+  it("raises the section watermark by five or to show-all and collapses back to zero", () => {
+    const many = Array.from({ length: 8 }, (_value, index) => {
+      const id = `m${index + 1}`
+      return sessionFixture(id, `Many ${index + 1}`, 1000 + index)
+    })
+    const ws = workspaceFixture("w1", "Alpha", many.map(session => session.id))
+    const snapshot = workspaceSnapshot([ws], {})
+    const state: GroupState = {
+      version: 1,
+      revision: 1,
+      workspaces: { w1: { groups: [{ id: "g1", name: "Work", sessionIds: many.map(s => s.id) }] } },
+    }
+    const actions = createActions()
+    const first = renderBrowser({
+      actions, sessions: sessionList(...many), workspaceSet: snapshot,
+      controller: { status: "ready", state, revision: 1, error: null },
+    })
+    const section = mustQuery<HTMLElement>(first.container, '.dsh-wg-section[data-group-id="g1"]')
+    expect(section.querySelectorAll("[data-session-id]")).toHaveLength(5)
+    const overflow = section.querySelector(".dsh-wg-overflow")
+    if (overflow === null) throw new Error("missing overflow button")
+    expect(overflow.textContent).toBe(t("overflowButton", { n: 3 }))
+    expect(overflow.getAttribute("data-overflow-key")).toBe(groupWatermarkKey("g1"))
+    fireEvent.click(overflow)
+    expect(actions.setWatermark).toHaveBeenCalledWith(groupWatermarkKey("g1"), WATERMARK_SHOW_ALL)
+    first.unmount()
+
+    const secondActions = createActions()
+    const second = renderBrowser({
+      actions: secondActions, sessions: sessionList(...many), workspaceSet: snapshot,
+      controller: { status: "ready", state, revision: 1, error: null },
+      view: viewFixture({ watermarks: { [groupWatermarkKey("g1")]: WATERMARK_SHOW_ALL } }),
+    })
+    const expandedSection = mustQuery<HTMLElement>(second.container, '.dsh-wg-section[data-group-id="g1"]')
+    expect(expandedSection.querySelectorAll("[data-session-id]")).toHaveLength(8)
+    const collapse = expandedSection.querySelector(".dsh-wg-overflow")
+    if (collapse === null) throw new Error("missing collapse button")
+    expect(collapse.textContent).toBe(t("overflowCollapse"))
+    expect(collapse.getAttribute("aria-expanded")).toBe("true")
+    fireEvent.click(collapse)
+    expect(secondActions.setWatermark).toHaveBeenCalledWith(groupWatermarkKey("g1"), 0)
+  })
+
+  it("searches after the debounce, merges labels and snippets, and closes on open", async () => {
+    const actions = createActions()
+    vi.mocked(actions.searchSessions).mockResolvedValueOnce({
+      items: [{ sessionId: "s1", snippet: "matched snippet" }],
+      hasMore: false,
+    })
+    const { container } = renderBrowser({ actions })
+    fireEvent.click(screen.getByRole("button", { name: t("searchAria") }))
+    const input = screen.getByPlaceholderText(t("searchPlaceholder"))
+    fireEvent.change(input, { target: { value: "First" } })
+    await waitFor(() => {
+      expect(actions.searchSessions).toHaveBeenCalledWith("First", expect.any(AbortSignal))
+    }, { timeout: 2000 })
+    await waitFor(() => {
+      expect(container.querySelector('.dsh-wg-searchresult[data-session-id="s1"]')).not.toBeNull()
+    })
+    const result = mustQuery<HTMLButtonElement>(container, '.dsh-wg-searchresult[data-session-id="s1"]')
+    expect(result.textContent).toContain("First session")
+    expect(result.textContent).toContain("Alpha")
+    expect(result.textContent).toContain("Work")
+    expect(result.textContent).toContain("matched snippet")
+    fireEvent.click(result)
+    expect(actions.openSession).toHaveBeenCalledWith("s1", false)
+    expect(container.querySelector(".dsh-wg-search-input")).toBeNull()
+    expect(container.querySelector(".dsh-wg-wsrow")).not.toBeNull()
+  })
+
+  it("shows a search failure and reopens the tree when the query is cleared", async () => {
+    const actions = createActions()
+    vi.mocked(actions.searchSessions).mockRejectedValueOnce(new Error("search down"))
+    const { container } = renderBrowser({ actions })
+    fireEvent.click(screen.getByRole("button", { name: t("searchAria") }))
+    fireEvent.change(screen.getByPlaceholderText(t("searchPlaceholder")), { target: { value: "zzz" } })
+    await waitFor(() => {
+      expect(screen.getByRole("alert").textContent).toContain("search down")
+    }, { timeout: 2000 })
+    fireEvent.click(screen.getByRole("button", { name: t("searchClear") }))
+    expect(container.querySelector(".dsh-wg-search-input")).toBeNull()
+    expect(screen.queryByRole("alert")).toBeNull()
+  })
+
+  it("drops sessions on group and ungrouped headers within their workspace", async () => {
+    const { container, actions } = renderBrowser()
+    const row = mustQuery<HTMLElement>(container, '[data-session-id="s1"]')
+    const groupHeader = mustQuery<HTMLElement>(container, '.dsh-wg-section[data-group-id="g1"] .dsh-wg-grouprow')
+    const ungroupedHeader = mustQuery<HTMLElement>(container, ".dsh-wg-ungroupedrow")
+    const dataTransfer = dragData()
+    fireEvent.dragStart(row, { dataTransfer })
+    fireEvent.dragOver(groupHeader, { dataTransfer })
+    expect(groupHeader.className).toContain("dsh-wg-drop")
+    fireEvent.drop(groupHeader, { dataTransfer })
+    await waitFor(() => {
+      expect(actions.assignSession).toHaveBeenCalledWith("w1", "s1", "g1")
+    })
+    const ungroupedTransfer = dragData()
+    fireEvent.dragStart(mustQuery<HTMLElement>(container, '[data-session-id="s1"]'), { dataTransfer: ungroupedTransfer })
+    fireEvent.dragOver(ungroupedHeader, { dataTransfer: ungroupedTransfer })
+    fireEvent.drop(ungroupedHeader, { dataTransfer: ungroupedTransfer })
+    await waitFor(() => {
+      expect(actions.assignSession).toHaveBeenCalledWith("w1", "s1", null)
+    })
+  })
+
+  it("ignores drops from another workspace and malformed drag payloads", async () => {
+    const actions = createActions()
+    const { container } = renderBrowser({
+      actions,
+      workspaceSet: workspaceSnapshot([
+        workspaceFixture("w1", "Alpha", ["s1", "s2"]),
+        workspaceFixture("w2", "Beta", []),
+      ]),
+    })
+    const row = mustQuery<HTMLElement>(container, '[data-session-id="s1"]')
+    const dataTransfer = dragData()
+    fireEvent.dragStart(row, { dataTransfer })
+    const foreignTarget = mustQuery<HTMLElement>(container, ".dsh-wg-workspace:nth-child(2) .dsh-wg-ungroupedrow")
+    fireEvent.dragOver(foreignTarget, { dataTransfer })
+    expect(foreignTarget.className).not.toContain("dsh-wg-drop")
+    fireEvent.drop(foreignTarget, { dataTransfer })
+    await Promise.resolve()
+    expect(actions.assignSession).not.toHaveBeenCalled()
+
+    const malformed = {
+      effectAllowed: "none", dropEffect: "none",
+      setData: () => {},
+      getData: (type: string) => type === "application/x-dsh-session" ? "{not-json" : "",
+    }
+    const target = mustQuery<HTMLElement>(container, '.dsh-wg-section[data-group-id="g1"] .dsh-wg-grouprow')
+    fireEvent.drop(target, { dataTransfer: malformed })
+    await Promise.resolve()
+    expect(actions.assignSession).not.toHaveBeenCalled()
+  })
+
+  it("refuses an ungrouped drop when the workspace has no groups in Host state", async () => {
+    const actions = createActions()
+    const { container } = renderBrowser({
+      actions,
+      sessions: sessionList(sessionFixture("s9", "Orphan", 500)),
+      workspaceSet: workspaceSnapshot([workspaceFixture("w2", "Beta", ["s9"])]),
+      controller: { status: "ready", state: { version: 1, revision: 1, workspaces: {} }, revision: 1, error: null },
+    })
+    const row = mustQuery<HTMLElement>(container, '[data-session-id="s9"]')
+    const header = mustQuery<HTMLElement>(container, ".dsh-wg-ungroupedrow")
+    const dataTransfer = dragData()
+    fireEvent.dragStart(row, { dataTransfer })
+    fireEvent.dragOver(header, { dataTransfer })
+    expect(header.className).toContain("dsh-wg-drop")
+    fireEvent.drop(header, { dataTransfer })
+    await Promise.resolve()
+    expect(actions.assignSession).not.toHaveBeenCalled()
+  })
+
+  it("shows sync and action errors with retry, plus loading and empty states", () => {
+    const actions = createActions()
+    const first = renderBrowser({
+      actions,
+      controller: { status: "error", state: baseState, revision: 0, error: "offline" },
+    })
+    expect(screen.getByRole("alert").textContent).toContain(t("syncFailed", { message: "offline" }))
+    fireEvent.click(screen.getByRole("button", { name: t("retry") }))
+    expect(actions.clearActionError).toHaveBeenCalled()
+    expect(actions.retry).toHaveBeenCalled()
+    first.unmount()
+
+    const second = renderBrowser({
+      actions: createActions(),
+      ui: { ...INITIAL_UI_STATE, actionError: "bad" },
+    })
+    expect(screen.getByRole("alert").textContent).toContain(t("groupActionFailed", { message: "bad" }))
+    second.unmount()
+
+    const loading = renderBrowser({
+      controller: { status: "loading", state: { version: 1, revision: 0, workspaces: {} }, revision: 0, error: null },
+      sessions: sessionList(),
+      workspaceSet: workspaceSnapshot([]),
+    })
+    expect(loading.container.textContent).toContain(t("loading"))
+    loading.unmount()
+
+    const empty = renderBrowser({
+      controller: { status: "ready", state: baseState, revision: 1, error: null },
+      sessions: sessionList(),
+      workspaceSet: workspaceSnapshot([]),
+    })
+    expect(empty.container.textContent).toContain(t("emptyWorkspace"))
+  })
+})

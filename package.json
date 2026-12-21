@@ -1,0 +1,51 @@
+{
+  "name": "dsh-workspace-groups",
+  "version": "0.1.0",
+  "description": "Workspace -> group -> session tree for the dsh sidebar, with Host-persisted groups.",
+  "type": "module",
+  "private": true,
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": ["./cordis.patch.yml"]
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-slots",
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-workspace",
+        "@deepseek-ai/dsh-client-ui-session",
+        "@deepseek-ai/dsh-client-ui-session-status",
+        "@deepseek-ai/dsh-client-ui-context-menu"
+      ]
+    }
+  },
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "check": "node scripts/check-bundle.mjs"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "link:../deepseek-harness/vendor/cordis",
+    "@deepseek-ai/schemastery": "link:../deepseek-harness/vendor/schemastery",
+    "@types/node": "link:../deepseek-harness/node_modules/@types/node",
+    "@types/react": "link:../dsh-request-stats/node_modules/@types/react",
+    "@testing-library/react": "link:../dsh-request-stats/node_modules/@testing-library/react",
+    "@types/react-dom": "link:../dsh-request-stats/node_modules/@types/react-dom",
+    "jsdom": "link:../dsh-request-stats/node_modules/jsdom",
+    "react": "link:../dsh-request-stats/node_modules/react",
+    "react-dom": "link:../dsh-request-stats/node_modules/react-dom",
+    "tsdown": "link:../deepseek-harness/node_modules/tsdown",
+    "typescript": "link:../deepseek-harness/node_modules/typescript",
+    "vitest": "link:../dsh-request-stats/node_modules/vitest"
+  }
+}

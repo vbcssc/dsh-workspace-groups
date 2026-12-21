@@ -1,0 +1,46 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: link:../deepseek-harness/vendor/cordis
+        version: link:../deepseek-harness/vendor/cordis
+      '@deepseek-ai/schemastery':
+        specifier: link:../deepseek-harness/vendor/schemastery
+        version: link:../deepseek-harness/vendor/schemastery
+      '@testing-library/react':
+        specifier: link:../dsh-request-stats/node_modules/@testing-library/react
+        version: link:../dsh-request-stats/node_modules/@testing-library/react
+      '@types/node':
+        specifier: link:../deepseek-harness/node_modules/@types/node
+        version: link:../deepseek-harness/node_modules/@types/node
+      '@types/react':
+        specifier: link:../dsh-request-stats/node_modules/@types/react
+        version: link:../dsh-request-stats/node_modules/@types/react
+      '@types/react-dom':
+        specifier: link:../dsh-request-stats/node_modules/@types/react-dom
+        version: link:../dsh-request-stats/node_modules/@types/react-dom
+      jsdom:
+        specifier: link:../dsh-request-stats/node_modules/jsdom
+        version: link:../dsh-request-stats/node_modules/jsdom
+      react:
+        specifier: link:../dsh-request-stats/node_modules/react
+        version: link:../dsh-request-stats/node_modules/react
+      react-dom:
+        specifier: link:../dsh-request-stats/node_modules/react-dom
+        version: link:../dsh-request-stats/node_modules/react-dom
+      tsdown:
+        specifier: link:../deepseek-harness/node_modules/tsdown
+        version: link:../deepseek-harness/node_modules/tsdown
+      typescript:
+        specifier: link:../deepseek-harness/node_modules/typescript
+        version: link:../deepseek-harness/node_modules/typescript
+      vitest:
+        specifier: link:../dsh-request-stats/node_modules/vitest
+        version: link:../dsh-request-stats/node_modules/vitest

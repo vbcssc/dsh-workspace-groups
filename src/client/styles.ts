@@ -85,6 +85,10 @@ export const STYLES = `
   cursor: pointer;
   color: var(--dsw-alias-label-secondary);
 }
+.dsh-wg-iconbtn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
 .dsh-wg-iconbtn > svg {
   width: 16px;
   height: 16px;
@@ -109,7 +113,7 @@ export const STYLES = `
   height: 14px;
 }
 @media (hover: hover) {
-  .dsh-wg-iconbtn:hover {
+  .dsh-wg-iconbtn:not(:disabled):hover {
     background: var(--dsw-alias-interactive-bg-hover);
   }
   .dsh-wg-rowbtn:hover {
@@ -332,6 +336,51 @@ export const STYLES = `
   .dsh-wg-session .dsh-wg-time {
     display: none;
   }
+}
+.dsh-wg-deletebar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 8px 6px;
+  padding: 8px 10px;
+  border-radius: var(--dsw-radius-md);
+  border: 0.5px solid var(--dsw-alias-border-l4);
+  background: var(--dsw-alias-button-elevated-fill);
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  line-height: 17px;
+}
+.dsh-wg-deletebar-text {
+  word-break: break-word;
+}
+.dsh-wg-deletebar-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.dsh-wg-deletebar-btn {
+  height: 24px;
+  padding: 0 10px;
+  box-sizing: border-box;
+  border: 0.5px solid var(--dsw-alias-border-l4);
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  line-height: 16px;
+  cursor: pointer;
+}
+.dsh-wg-deletebar-btn:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+.dsh-wg-deletebar-btn.danger {
+  border-color: transparent;
+  background: var(--dsw-alias-state-error-primary);
+  color: var(--dsw-alias-label-primary-inverted);
+}
+.dsh-wg-deletebar-btn.danger:hover {
+  background: var(--dsw-alias-state-error-primary);
+  filter: brightness(1.08);
 }
 .dsh-wg-inline {
   display: flex;

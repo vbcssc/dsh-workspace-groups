@@ -62,6 +62,20 @@ export function registerMenus(ctx: ClientContext, deps: MenuDeps): void {
     },
   }), "workspace-groups: session move-to-group menu")
 
+  ctx.effect(() => ctx.contextMenus.register<SessionMenuTargetValue>({
+    id: "workspaceGroups.deleteSession",
+    target: "session",
+    order: 700,
+    resolve: (target) => [{
+      id: "deleteSession",
+      label: deps.t("deleteSession"),
+      icon: { key: "workspaceGroup.deleteSession" },
+      danger: true,
+      afterContent: true,
+      run: () => { deps.actions.requestDeleteSession(target.sessionId, target.displayTitle) },
+    }],
+  }), "workspace-groups: session delete menu")
+
   const groupsOf = (target: GroupMenuTargetValue) =>
     deps.controller.getSnapshot().state.workspaces[target.workspaceId]?.groups ?? []
 

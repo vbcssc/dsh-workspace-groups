@@ -41,6 +41,7 @@ export interface UiState {
   } | null
   readonly pendingRenameWorkspaceId: string | null
   readonly pendingDeleteWorkspaceId: string | null
+  readonly pendingDeleteSession: { readonly sessionId: string; readonly title: string } | null
   readonly actionError: string | null
 }
 
@@ -49,6 +50,7 @@ export const INITIAL_UI_STATE: UiState = {
   pendingRenameGroup: null,
   pendingRenameWorkspaceId: null,
   pendingDeleteWorkspaceId: null,
+  pendingDeleteSession: null,
   actionError: null,
 }
 

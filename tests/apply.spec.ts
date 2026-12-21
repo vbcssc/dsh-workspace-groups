@@ -6,7 +6,7 @@ import { INITIAL_UI_STATE, type UiState } from "../src/client/ui-store.ts"
 import type { ViewState } from "../src/client/view-store.ts"
 import type { GroupControllerSnapshot } from "../src/client/controller.ts"
 import type { GroupCommand, GroupState } from "../src/protocol.ts"
-import { createFakeContext, workspaceFixture, workspaceSnapshot, type FakeContext } from "./helpers.ts"
+import { createFakeContext, sessionFixture, sessionList, translate, workspaceFixture, workspaceSnapshot, type FakeContext } from "./helpers.ts"
 
 const state: GroupState = {
   version: 1,
@@ -63,7 +63,7 @@ describe("client apply", () => {
     await flush()
     expect(fake.registeredLocales.map(entry => entry.ns)).toEqual([NS])
     expect(fake.registeredLocales[0]?.dictionaries).toMatchObject({ zh: expect.any(Object), en: expect.any(Object) })
-    expect(fake.menuContributions).toHaveLength(8)
+    expect(fake.menuContributions).toHaveLength(9)
     expect(fake.injectedSlotKeys).toEqual(["contextMenu.icon", "sidebar.workspaces"])
     const registration = fake.slotRegistrations.find(entry => entry.options.name === "sidebar.workspaces")
     if (registration === undefined) throw new Error("missing registration")
@@ -187,6 +187,16 @@ describe("client apply", () => {
     expect(hooks.view.getSnapshot().watermarks["g:g1"]).toBe(10)
     actions.setArchivedFilter("only")
     expect(hooks.view.getSnapshot().archivedFilter).toBe("only")
+    fake.workspaceList.set(workspaceSnapshot([workspaceFixture("w1", "Alpha", ["s1"], "/repo/alpha")]))
+    actions.setAllExpanded(false)
+    expect(hooks.view.getSnapshot().workspaceExpanded).toEqual({ w1: false })
+    expect(hooks.view.getSnapshot().groupCollapsed).toEqual({ g1: true })
+    expect(hooks.view.getSnapshot().ungroupedCollapsed).toEqual({ "u:w1": true, stray: true })
+    actions.setAllExpanded(true)
+    expect(hooks.view.getSnapshot().workspaceExpanded).toEqual({})
+    expect(hooks.view.getSnapshot().groupCollapsed).toEqual({})
+    expect(hooks.view.getSnapshot().ungroupedCollapsed).toEqual({})
+    expect(hooks.view.getSnapshot().archivedFilter).toBe("only")
 
     vi.mocked(fake.ctx.workspaces.rename).mockRejectedValueOnce(new Error("rename refused"))
     expect(await actions.renameWorkspace("w1", "Beta")).toBe(false)
@@ -213,6 +223,87 @@ describe("client apply", () => {
     faceOf(fake).actions.retry()
     await flush()
     expect(faceOf(fake).hooks.groups.getSnapshot()).toMatchObject({ status: "ready", error: null })
+    fake.disposeAll()
+  })
+
+  it("deletes a session through the archive route and cleans grouping and the session list", async () => {
+    const deleteState: GroupState = {
+      version: 1,
+      revision: 3,
+      workspaces: { w1: { groups: [{ id: "g1", name: "Work", sessionIds: ["s1"] }] } },
+    }
+    const calls: Array<{ readonly url: string; readonly method: string; readonly body: unknown }> = []
+    const headers = { "content-type": "application/json" }
+    const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET"
+      const body: unknown = method === "POST" && typeof init?.body === "string" ? JSON.parse(init.body) : undefined
+      calls.push({ url: input, method, body })
+      if (input.includes("/api/dsh-session-archive/delete")) {
+        return new Response(JSON.stringify({ results: [{ id: "s1", status: "ok" }], freedBytes: 9 }), { status: 200, headers })
+      }
+      return new Response(JSON.stringify({ state: deleteState }), { status: 200, headers })
+    })
+    vi.stubGlobal("fetch", fetchMock)
+    const fake = createFakeContext()
+    fake.workspaceList.set(workspaceSnapshot([workspaceFixture("w1", "Alpha", ["s1"], "/repo/alpha")]))
+    fake.sessionsList.set(sessionList(
+      sessionFixture("s1", "One", 1000, { retainedBy: { mainView: 1 } }),
+      sessionFixture("s2", "Two", 900),
+    ))
+    apply(fake.ctx)
+    await flush()
+    const face = faceOf(fake)
+    face.actions.requestDeleteSession("s1", "One")
+    expect(face.hooks.ui.getSnapshot().pendingDeleteSession).toEqual({ sessionId: "s1", title: "One" })
+    await face.actions.confirmDeleteSession()
+    expect(face.hooks.ui.getSnapshot().pendingDeleteSession).toBeNull()
+    expect(face.hooks.ui.getSnapshot().actionError).toBeNull()
+    const deletion = calls.find(call => call.url.includes("/api/dsh-session-archive/delete"))
+    expect(deletion?.url).toContain("/api/dsh-session-archive/delete")
+    expect(deletion?.body).toEqual({ ids: ["s1"], currentSessionId: "s1" })
+    const cleanup = calls.find(call => call.url.includes("/api/workspace-groups/commands"))
+    expect(cleanup?.body).toEqual({ command: { type: "session.remove", sessionId: "s1" } })
+    expect(fake.spies.refreshSessions).toHaveBeenCalledTimes(1)
+    await face.actions.confirmDeleteSession()
+    expect(calls.filter(call => call.url.includes("/api/dsh-session-archive/delete"))).toHaveLength(1)
+    face.actions.requestDeleteSession("s1", "One")
+    face.actions.closeDeleteSession()
+    expect(face.hooks.ui.getSnapshot().pendingDeleteSession).toBeNull()
+    fake.disposeAll()
+  })
+
+  it("reports blocked, unavailable and failed deletions with localized messages", async () => {
+    type Mode = "attached" | "unavailable" | "failed"
+    let mode: Mode = "attached"
+    const headers = { "content-type": "application/json" }
+    const fetchMock = vi.fn(async (input: string) => {
+      if (input.includes("/api/dsh-session-archive/delete")) {
+        if (mode === "attached") {
+          return new Response(JSON.stringify({ results: [{ id: "s1", status: "skipped", reason: "attached" }], freedBytes: 0 }), { status: 200, headers })
+        }
+        if (mode === "unavailable") return new Response("missing", { status: 404 })
+        return new Response(JSON.stringify({ ok: false, error: "delete exploded" }), { status: 500, headers })
+      }
+      return new Response(JSON.stringify({ state }), { status: 200, headers })
+    })
+    vi.stubGlobal("fetch", fetchMock)
+    const fake = createFakeContext()
+    apply(fake.ctx)
+    await flush()
+    const face = faceOf(fake)
+    face.actions.requestDeleteSession("s1", "One")
+    await face.actions.confirmDeleteSession()
+    expect(face.hooks.ui.getSnapshot().actionError).toBe(translate()("deleteSessionBlocked.attached"))
+    expect(fake.spies.refreshSessions).not.toHaveBeenCalled()
+    mode = "unavailable"
+    face.actions.requestDeleteSession("s1", "One")
+    await face.actions.confirmDeleteSession()
+    expect(face.hooks.ui.getSnapshot().actionError).toBe(translate()("deleteSessionUnavailable"))
+    mode = "failed"
+    face.actions.requestDeleteSession("s1", "One")
+    await face.actions.confirmDeleteSession()
+    expect(face.hooks.ui.getSnapshot().actionError).toBe("delete exploded")
+    expect(fake.spies.refreshSessions).not.toHaveBeenCalled()
     fake.disposeAll()
   })
 })

@@ -29,6 +29,7 @@ export function GroupHeader(props: GroupHeaderProps): ReactElement {
     dropActive ? "dsh-wg-drop" : "",
   ].filter(Boolean).join(" ")
   const hasActions = onMenu !== undefined || onNewSession !== undefined
+  const newSessionLabel = section.kind === "group" ? t("newSessionInGroup") : t("newSessionInUngrouped")
   return (
     <div
       className={classes}
@@ -58,8 +59,8 @@ export function GroupHeader(props: GroupHeaderProps): ReactElement {
             <button
               type="button"
               className="dsh-wg-rowbtn"
-              aria-label={t("newSessionInGroup")}
-              title={t("newSessionInGroup")}
+              aria-label={newSessionLabel}
+              title={newSessionLabel}
               onClick={(event) => { event.stopPropagation(); onNewSession() }}
             >
               <IconPlus />

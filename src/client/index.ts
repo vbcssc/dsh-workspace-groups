@@ -3,9 +3,12 @@ import { GroupController } from "./controller.ts"
 import { ViewStore, type ArchivedFilter } from "./view-store.ts"
 import { INITIAL_UI_STATE, SnapshotStore, errorMessage, type UiState } from "./ui-store.ts"
 import { NS, dictionaries } from "./locales.ts"
+import { STRAY_SECTION_KEY, ungroupedSectionKey } from "./tree.ts"
 import { STYLE_ID, STYLES } from "./styles.ts"
 import { registerMenus } from "./menus.ts"
 import { SessionSearchError } from "./search.ts"
+import { currentMainSessionId, requestSessionDelete, SessionDeleteUnavailableError } from "./session-delete.ts"
+import type { Translate } from "./time.ts"
 import { WorkspaceGroupsBrowser } from "./components/Browser.tsx"
 import type { BrowserActions, ClientContext } from "./contract.ts"
 
@@ -13,6 +16,21 @@ import type { BrowserActions, ClientContext } from "./contract.ts"
 export const inject = ["slots", "locale", "uiWorkspace", "contextMenus", "workspaces", "sessions"]
 
 const POLL_INTERVAL_MS = 10_000
+
+function deleteBlockedMessage(outcome: { readonly reason: string; readonly detail: string | undefined }, t: Translate): string {
+  switch (outcome.reason) {
+    case "running": return t("deleteSessionBlocked.running")
+    case "attached": return t("deleteSessionBlocked.attached")
+    case "current": return t("deleteSessionBlocked.current")
+    case "in-flight": return t("deleteSessionBlocked.inFlight")
+    case "family-protected": return t("deleteSessionBlocked.familyProtected")
+    case "missing-seam": return t("deleteSessionBlocked.missingSeam")
+    case "busy": return t("deleteSessionBlocked.busy")
+    case "unreadable": return t("deleteSessionBlocked.unreadable")
+    case "not-found": return t("deleteSessionBlocked.notFound")
+    default: return t("deleteSessionFailed", { detail: outcome.detail !== undefined && outcome.detail !== "" ? outcome.detail : outcome.reason })
+  }
+}
 
 /**
  * Install the plugin: dictionaries, stylesheet, controller and view stores, menus,
@@ -26,6 +44,7 @@ export function apply(ctx: ClientContext): void {
   const controller = new GroupController()
   const viewStore = new ViewStore()
   const uiStore = new SnapshotStore<UiState>(INITIAL_UI_STATE)
+  const t = ctx.locale.bind(NS)
 
   const setActionError = (error: unknown): void => {
     uiStore.update(state => ({ ...state, actionError: errorMessage(error) }))
@@ -169,6 +188,46 @@ export function apply(ctx: ClientContext): void {
         pendingRenameWorkspaceId: null,
       }))
     },
+    requestDeleteSession: (sessionId, title) => {
+      uiStore.update(state => ({ ...state, pendingDeleteSession: { sessionId, title } }))
+    },
+    closeDeleteSession: () => {
+      uiStore.update(state => state.pendingDeleteSession === null ? state : { ...state, pendingDeleteSession: null })
+    },
+    confirmDeleteSession: async () => {
+      const pending = uiStore.getSnapshot().pendingDeleteSession
+      if (pending === null) return
+      uiStore.update(state => state.pendingDeleteSession === null ? state : { ...state, pendingDeleteSession: null })
+      const sessionList = ctx.sessions.list?.getSnapshot()
+      try {
+        const outcome = await requestSessionDelete(pending.sessionId, {
+          currentSessionId: currentMainSessionId(sessionList),
+        })
+        if (outcome.status === "blocked") {
+          setActionError(deleteBlockedMessage(outcome, t))
+          return
+        }
+        clearActionError()
+      } catch (error) {
+        if (error instanceof SessionDeleteUnavailableError) setActionError(t("deleteSessionUnavailable"))
+        else setActionError(error)
+        return
+      }
+      const grouped = Object.values(controller.getSnapshot().state.workspaces)
+        .some(workspace => workspace.groups.some(group => group.sessionIds.includes(pending.sessionId)))
+      if (grouped) {
+        try {
+          await controller.removeSession(pending.sessionId)
+        } catch (error) {
+          console.warn("workspace-groups: failed to remove deleted session from groups", error)
+        }
+      }
+      try {
+        await ctx.sessions.refresh?.()
+      } catch (error) {
+        console.warn("workspace-groups: failed to refresh sessions after deletion", error)
+      }
+    },
     closeWorkspaceEditors: () => {
       uiStore.update(state => state.pendingRenameWorkspaceId === null && state.pendingDeleteWorkspaceId === null
         ? state
@@ -180,6 +239,16 @@ export function apply(ctx: ClientContext): void {
     toggleUngroupedCollapsed: (sectionKey) => { viewStore.toggleUngroupedCollapsed(sectionKey) },
     setWatermark: (sectionKey, value) => { viewStore.setWatermark(sectionKey, value) },
     setArchivedFilter: (filter: ArchivedFilter) => { viewStore.setArchivedFilter(filter) },
+    setAllExpanded: (expanded) => {
+      if (expanded) {
+        viewStore.expandAll()
+        return
+      }
+      const workspaceIds = ctx.workspaces.list.getSnapshot().items.map(item => item.workspaceId)
+      const groups = Object.values(controller.getSnapshot().state.workspaces).flatMap(workspace => workspace.groups)
+      const sectionKeys = [...workspaceIds.map(ungroupedSectionKey), STRAY_SECTION_KEY]
+      viewStore.collapseAll(workspaceIds, groups.map(group => group.id), sectionKeys)
+    },
   }
 
   registerMenus(ctx, {
@@ -187,7 +256,7 @@ export function apply(ctx: ClientContext): void {
     workspaces: ctx.workspaces.list,
     uiStore,
     actions,
-    t: ctx.locale.bind(NS),
+    t,
   })
 
   ctx.effect(() => {

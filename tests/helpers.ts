@@ -42,6 +42,7 @@ export interface FakeContext {
   readonly openedMenus: Array<{ readonly target: OpenMenuTarget; readonly point: Point }>
   readonly registeredLocales: Array<{ readonly ns: string; readonly dictionaries: unknown }>
   readonly workspaceList: SnapshotStore<WorkspaceSnapshotLike>
+  readonly sessionsList: SnapshotStore<SessionListLike>
   readonly spies: {
     readonly openSession: ReturnType<typeof vi.fn>
     readonly startSession: ReturnType<typeof vi.fn>
@@ -52,6 +53,7 @@ export interface FakeContext {
     readonly renameWorkspace: ReturnType<typeof vi.fn>
     readonly deleteWorkspace: ReturnType<typeof vi.fn>
     readonly searchSessions: ReturnType<typeof vi.fn>
+    readonly refreshSessions: ReturnType<typeof vi.fn>
   }
   disposeAll(): void
 }
@@ -127,6 +129,9 @@ export function createActions(): BrowserActions {
     renameWorkspace: vi.fn(async () => false),
     deleteWorkspace: vi.fn(async () => false),
     archiveAllSessions: vi.fn(async () => {}),
+    requestDeleteSession: vi.fn(),
+    closeDeleteSession: vi.fn(),
+    confirmDeleteSession: vi.fn(async () => {}),
     searchSessions: vi.fn(async () => ({ items: [], hasMore: false })),
     searchResultLimit: 20,
     openSessionMenu: vi.fn(),
@@ -146,6 +151,7 @@ export function createActions(): BrowserActions {
     toggleUngroupedCollapsed: vi.fn(),
     setWatermark: vi.fn(),
     setArchivedFilter: vi.fn(),
+    setAllExpanded: vi.fn(),
   }
 }
 
@@ -165,6 +171,8 @@ export function createFakeContext(): FakeContext {
   const renameWorkspace = vi.fn(async () => undefined)
   const deleteWorkspace = vi.fn(async () => undefined)
   const searchSessions = vi.fn(async () => ({ ok: true, value: { items: [], hasMore: false } }))
+  const refreshSessions = vi.fn(async () => {})
+  const sessionsList = new SnapshotStore<SessionListLike>({ ids: [], byId: {} })
   const list = new SnapshotStore<WorkspaceSnapshotLike>(workspaceSnapshot([]))
   const t = translate()
   const locale: LocaleService = {
@@ -226,14 +234,16 @@ export function createFakeContext(): FakeContext {
     },
     sessions: {
       searchResultLimit: 20,
+      list: sessionsList,
       search: searchSessions,
+      refresh: refreshSessions,
     },
   }
   return {
-    ctx, effects, slotRegistrations, injectedSlotKeys, menuContributions, openedMenus, registeredLocales, workspaceList: list,
+    ctx, effects, slotRegistrations, injectedSlotKeys, menuContributions, openedMenus, registeredLocales, workspaceList: list, sessionsList,
     spies: {
       openSession, startSession, connectWorkspace, archiveAllSessions, pickDirectory,
-      createWorkspace, renameWorkspace, deleteWorkspace, searchSessions,
+      createWorkspace, renameWorkspace, deleteWorkspace, searchSessions, refreshSessions,
     },
     disposeAll() {
       for (const cleanup of [...effects].reverse()) cleanup()

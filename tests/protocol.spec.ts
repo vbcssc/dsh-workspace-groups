@@ -99,6 +99,7 @@ describe("parseCommand / parseCommandRequest", () => {
     expect(parseCommand({ type: "group.move", workspaceId: "w", groupId: "g", toIndex: 2 })).toEqual({ type: "group.move", workspaceId: "w", groupId: "g", toIndex: 2 })
     expect(parseCommand({ type: "session.assign", workspaceId: "w", sessionId: "s", groupId: null })).toEqual({ type: "session.assign", workspaceId: "w", sessionId: "s", groupId: null })
     expect(parseCommand({ type: "session.assign", workspaceId: "w", sessionId: "s", groupId: "g" })).toEqual({ type: "session.assign", workspaceId: "w", sessionId: "s", groupId: "g" })
+    expect(parseCommand({ type: "session.remove", sessionId: "s" })).toEqual({ type: "session.remove", sessionId: "s" })
   })
   it("rejects invalid commands", () => {
     expectGroupError(() => parseCommand(null), "invalid")
@@ -111,6 +112,7 @@ describe("parseCommand / parseCommandRequest", () => {
     expectGroupError(() => parseCommand({ type: "group.move", workspaceId: "w", groupId: "g", toIndex: "1" }), "invalid")
     expectGroupError(() => parseCommand({ type: "session.assign", workspaceId: "w", sessionId: "s", groupId: "" }), "invalid")
     expectGroupError(() => parseCommand({ type: "session.assign", workspaceId: "w", sessionId: "s", groupId: 5 }), "invalid")
+    expectGroupError(() => parseCommand({ type: "session.remove", sessionId: "" }), "invalid")
   })
   it("wraps {command} for the POST body", () => {
     expect(parseCommandRequest({ command: { type: "group.delete", workspaceId: "w", groupId: "g" } })).toEqual({ type: "group.delete", workspaceId: "w", groupId: "g" })
@@ -185,6 +187,24 @@ describe("reduce", () => {
     expect(state.workspaces["w1"]?.groups[1]?.sessionIds).toEqual([])
     expectGroupError(() => reduce(state, { type: "session.assign", workspaceId: "w1", sessionId: "s1", groupId: "gX" }, idFactory()), "unknown_group")
     expectGroupError(() => reduce(state, { type: "session.assign", workspaceId: "wX", sessionId: "s1", groupId: null }, idFactory()), "unknown_workspace")
+  })
+  it("removes a session from every group across all workspaces without touching empty groups", () => {
+    const state = applyAll([
+      { type: "group.create", workspaceId: "w1", name: "A" },
+      { type: "group.create", workspaceId: "w1", name: "B" },
+      { type: "group.create", workspaceId: "w2", name: "C" },
+      { type: "session.assign", workspaceId: "w1", sessionId: "gone", groupId: "g_1" },
+      { type: "session.assign", workspaceId: "w1", sessionId: "keep", groupId: "g_2" },
+      { type: "session.assign", workspaceId: "w2", sessionId: "gone", groupId: "g_3" },
+    ])
+    const next = reduce(state, { type: "session.remove", sessionId: "gone" }, idFactory())
+    expect(next.revision).toBe(state.revision + 1)
+    expect(next.workspaces["w1"]?.groups.map(group => group.sessionIds)).toEqual([[], ["keep"]])
+    expect(next.workspaces["w2"]?.groups.map(group => group.sessionIds)).toEqual([[]])
+    expect(state.workspaces["w1"]?.groups[0]?.sessionIds).toEqual(["gone"])
+    const unchanged = reduce(next, { type: "session.remove", sessionId: "missing" }, idFactory())
+    expect(unchanged.workspaces).toEqual(next.workspaces)
+    expect(unchanged.revision).toBe(next.revision + 1)
   })
   it("keeps sessions separate per workspace", () => {
     const state = applyAll([

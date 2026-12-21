@@ -35,6 +35,7 @@ export type GroupCommand =
   | { readonly type: "group.delete"; readonly workspaceId: string; readonly groupId: string }
   | { readonly type: "group.move"; readonly workspaceId: string; readonly groupId: string; readonly toIndex: number }
   | { readonly type: "session.assign"; readonly workspaceId: string; readonly sessionId: string; readonly groupId: string | null }
+  | { readonly type: "session.remove"; readonly sessionId: string }
 
 export type GroupErrorCode = "invalid" | "unknown_workspace" | "unknown_group"
 
@@ -166,6 +167,10 @@ export function parseCommand(raw: unknown): GroupCommand {
       }
       return { type, workspaceId, sessionId, groupId: groupIdRaw }
     }
+    case "session.remove": {
+      const sessionId = requireField(raw, "sessionId")
+      return { type, sessionId }
+    }
     default:
       throw new GroupError("invalid", `unknown command type: ${String(type)}`)
   }
@@ -252,6 +257,18 @@ export function reduce(state: GroupState, command: GroupCommand, newGroupId: () 
         target.sessionIds = [...target.sessionIds, command.sessionId]
       }
       workspaces[command.workspaceId] = { groups }
+      break
+    }
+    case "session.remove": {
+      for (const [workspaceId, workspace] of Object.entries(workspaces)) {
+        let changed = false
+        const groups = workspace.groups.map(group => {
+          if (!group.sessionIds.includes(command.sessionId)) return group
+          changed = true
+          return { ...group, sessionIds: group.sessionIds.filter(id => id !== command.sessionId) }
+        })
+        if (changed) workspaces[workspaceId] = { groups }
+      }
       break
     }
     default: {

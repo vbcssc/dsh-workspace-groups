@@ -28,7 +28,9 @@ export interface SessionSearchResult {
 
 export interface SessionsService {
   readonly searchResultLimit: number
+  readonly list?: SnapshotSource<SessionListLike> | undefined
   search(query: string, signal: AbortSignal): Promise<SessionSearchResult>
+  refresh?(): Promise<void>
 }
 
 export interface WorkspacesService {
@@ -80,6 +82,7 @@ export interface MenuActionLike {
   readonly disabled?: boolean
   readonly danger?: boolean
   readonly separatorBefore?: boolean
+  readonly afterContent?: boolean
   readonly children?: readonly MenuActionLike[]
   readonly run?: () => void | Promise<void>
 }
@@ -139,6 +142,9 @@ export interface BrowserActions {
   renameWorkspace(workspaceId: string, name: string): Promise<boolean>
   deleteWorkspace(workspaceId: string): Promise<boolean>
   archiveAllSessions(workspaceId: string): Promise<void>
+  requestDeleteSession(sessionId: string, title: string): void
+  closeDeleteSession(): void
+  confirmDeleteSession(): Promise<void>
   searchSessions(query: string, signal: AbortSignal): Promise<SearchContent>
   readonly searchResultLimit: number
   openSessionMenu(sessionId: string, displayTitle: string, point: Point): void
@@ -158,6 +164,7 @@ export interface BrowserActions {
   toggleUngroupedCollapsed(sectionKey: string): void
   setWatermark(sectionKey: string, value: number): void
   setArchivedFilter(filter: ArchivedFilter): void
+  setAllExpanded(expanded: boolean): void
 }
 
 /** Composed props the renderer hands the `sidebar.workspaces` occupant. */

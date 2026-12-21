@@ -150,6 +150,34 @@ export class ViewStore {
     this.write({ ...this.snapshot, archivedFilter: filter })
   }
 
+  /** Collapse every listed workspace, group, ungrouped section, and the stray section. */
+  collapseAll(
+    workspaceIds: readonly string[],
+    groupIds: readonly string[],
+    ungroupedSectionKeys: readonly string[],
+  ): void {
+    const collapsed = (keys: readonly string[], value: boolean): Record<string, boolean> => {
+      const map: Record<string, boolean> = {}
+      for (const key of keys) if (key !== "") map[key] = value
+      return map
+    }
+    this.write({
+      ...this.snapshot,
+      workspaceExpanded: collapsed(workspaceIds, false),
+      groupCollapsed: collapsed(groupIds, true),
+      ungroupedCollapsed: collapsed(ungroupedSectionKeys, true),
+    })
+  }
+
+  /** Expand every workspace, group, ungrouped section, and stray section by restoring defaults. */
+  expandAll(): void {
+    const { workspaceExpanded, groupCollapsed, ungroupedCollapsed } = this.snapshot
+    if (Object.keys(workspaceExpanded).length === 0
+      && Object.keys(groupCollapsed).length === 0
+      && Object.keys(ungroupedCollapsed).length === 0) return
+    this.write({ ...this.snapshot, workspaceExpanded: {}, groupCollapsed: {}, ungroupedCollapsed: {} })
+  }
+
   setWatermark(sectionKey: string, extra: number): void {
     const value = Number.isFinite(extra) ? Math.max(0, Math.floor(extra)) : 0
     this.write({ ...this.snapshot, watermarks: { ...this.snapshot.watermarks, [sectionKey]: value } })

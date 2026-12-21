@@ -224,6 +224,10 @@ export class GroupController {
     return this.run({ type: "session.assign", workspaceId, sessionId, groupId })
   }
 
+  removeSession(sessionId: string): Promise<boolean> {
+    return this.run({ type: "session.remove", sessionId })
+  }
+
   /** Poll while the page is visible and refresh on focus; returns a stop function. */
   startPolling(intervalMs: number = POLL_INTERVAL_MS): () => void {
     if (this.disposed || this.pollTimer !== undefined) return () => { this.stopPolling() }

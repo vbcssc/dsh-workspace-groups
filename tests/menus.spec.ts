@@ -64,7 +64,7 @@ describe("registerMenus", () => {
   it("registers the keyed icon slot and every menu contribution with stable ids and orders", () => {
     const { fake, controller } = setup()
     expect(fake.injectedSlotKeys).toContain("contextMenu.icon")
-    expect(fake.slotRegistrations).toHaveLength(8)
+    expect(fake.slotRegistrations).toHaveLength(9)
     for (const entry of fake.slotRegistrations) {
       expect(entry.options.name).toBe("contextMenu.icon")
       expect(typeof entry.options.key).toBe("string")
@@ -73,6 +73,7 @@ describe("registerMenus", () => {
     const summary = fake.menuContributions.map(c => `${c.target}|${c.id}|${c.order}`)
     expect(summary).toEqual([
       "session|workspaceGroups.moveTo|350",
+      "session|workspaceGroups.deleteSession|700",
       "workspaceGroups.group|workspaceGroups.group.rename|100",
       "workspaceGroups.group|workspaceGroups.group.moveUp|200",
       "workspaceGroups.group|workspaceGroups.group.moveDown|250",
@@ -152,6 +153,20 @@ describe("registerMenus", () => {
       { type: "group.move", workspaceId: "w1", groupId: "g1", toIndex: 1 },
       { type: "group.delete", workspaceId: "w1", groupId: "g1" },
     ])
+  })
+
+  it("offers a danger delete-session item in the session footer", async () => {
+    const { resolve, actions } = setup()
+    const items = await resolve("workspaceGroups.deleteSession", { sessionId: "s1", displayTitle: "One" })
+    expect(items).toHaveLength(1)
+    const item = items[0]
+    expect(item?.id).toBe("deleteSession")
+    expect(item?.label).toBe(translate()("deleteSession"))
+    expect(item?.icon).toEqual({ key: "workspaceGroup.deleteSession" })
+    expect(item?.danger).toBe(true)
+    expect(item?.afterContent).toBe(true)
+    item?.run?.()
+    expect(actions.requestDeleteSession).toHaveBeenCalledWith("s1", "One")
   })
 
   it("offers the workspace actions including an inline rename and confirmed delete", async () => {

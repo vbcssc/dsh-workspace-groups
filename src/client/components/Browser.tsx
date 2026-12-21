@@ -8,7 +8,7 @@ import {
 } from "../tree.ts"
 import { SEARCH_DEBOUNCE_MS, isSearchDisabledError, sanitizeSearchQuery } from "../search.ts"
 import { GROUP_NAME_MAX_LENGTH } from "../../protocol.ts"
-import { IconChevronRight, IconClose, IconFilter, IconFolder, IconFolderPlus, IconMore, IconPlus, IconSearch, IconSidebarExpand } from "../icons.tsx"
+import { IconChevronRight, IconClose, IconCollapseAll, IconExpandAll, IconFilter, IconFolder, IconFolderPlus, IconMore, IconPlus, IconSearch, IconSidebarExpand } from "../icons.tsx"
 import { ErrorBanner, InlineInput, OverflowButton } from "./parts.tsx"
 import { SessionRow } from "./SessionRow.tsx"
 import { GroupHeader } from "./GroupHeader.tsx"
@@ -274,6 +274,7 @@ export function WorkspaceGroupsBrowser(props: BrowserProps): ReactElement {
           t={t}
           dropActive={dropTarget === section.key}
           onToggle={() => { actions.toggleUngroupedCollapsed(section.key) }}
+          onNewSession={() => { actions.startSession(workspaceId) }}
           {...dragHandlers(section, null)}
         />
         {section.collapsed ? null : renderSessionRows(section)}
@@ -390,6 +391,10 @@ export function WorkspaceGroupsBrowser(props: BrowserProps): ReactElement {
   const hasContent = tree.workspaces.length > 0 || tree.stray !== null
   const showLoading = !hasContent && (controller.status === "idle" || controller.status === "loading")
   const showEmpty = !hasContent && !showLoading
+  const allCollapsed = hasContent
+    && tree.workspaces.every(node => !node.expanded)
+    && (tree.stray === null || tree.stray.collapsed)
+  const allToggleLabel = allCollapsed ? t("expandAll") : t("collapseAll")
   const searching = searchOpen && trimmedQuery !== ""
 
   return (
@@ -456,6 +461,16 @@ export function WorkspaceGroupsBrowser(props: BrowserProps): ReactElement {
             >
               <IconFolderPlus />
             </button>
+            <button
+              type="button"
+              className="dsh-wg-iconbtn"
+              aria-label={allToggleLabel}
+              title={allToggleLabel}
+              disabled={!hasContent}
+              onClick={() => { actions.setAllExpanded(allCollapsed) }}
+            >
+              {allCollapsed ? <IconExpandAll /> : <IconCollapseAll />}
+            </button>
           </>
         )}
       </div>
@@ -465,6 +480,29 @@ export function WorkspaceGroupsBrowser(props: BrowserProps): ReactElement {
           retryLabel={t("retry")}
           onRetry={() => { actions.clearActionError(); actions.retry() }}
         />
+      )}
+      {ui.pendingDeleteSession === null ? null : (
+        <div className="dsh-wg-deletebar" role="group" aria-label={t("deleteSession")}>
+          <div className="dsh-wg-deletebar-text">
+            {t("deleteSessionConfirm", { title: ui.pendingDeleteSession.title })}
+          </div>
+          <div className="dsh-wg-deletebar-actions">
+            <button
+              type="button"
+              className="dsh-wg-deletebar-btn"
+              onClick={() => { actions.closeDeleteSession() }}
+            >
+              {t("cancel")}
+            </button>
+            <button
+              type="button"
+              className="dsh-wg-deletebar-btn danger"
+              onClick={() => { void actions.confirmDeleteSession() }}
+            >
+              {t("deleteSession")}
+            </button>
+          </div>
+        </div>
       )}
       {searching ? (
         <div className="dsh-wg-list" role="tree" aria-label={t("searchResultsAria")} ref={bindScrollerRef}>

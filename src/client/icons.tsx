@@ -78,6 +78,14 @@ export function IconMoveTo(): ReactElement {
   return <svg {...stroke}><path d="M2 12.5V5a1.5 1.5 0 0 1 1.5-1.5h1.7L6.5 5h3A1.5 1.5 0 0 1 11 6.5v1" /><path d="M9.5 10.5h4M11.8 8.7l1.8 1.8-1.8 1.8" /></svg>
 }
 
+export function IconCollapseAll(): ReactElement {
+  return <svg {...stroke}><path d="m4 7.5 4-3.8 4 3.8" /><path d="m4 12.5 4-3.8 4 3.8" /></svg>
+}
+
+export function IconExpandAll(): ReactElement {
+  return <svg {...stroke}><path d="m4 3.5 4 3.8 4-3.8" /><path d="m4 8.5 4 3.8 4-3.8" /></svg>
+}
+
 export function IconArchive(): ReactElement {
   return <svg {...stroke}><rect x="2.5" y="3" width="11" height="3" rx="0.8" /><path d="M3.5 6v6.5a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1V6M6.5 8.8h3" /></svg>
 }
@@ -87,6 +95,7 @@ export const MENU_ICON_COMPONENTS: Readonly<Record<string, () => ReactElement>> 
   "workspaceGroup.newGroup": IconFolderPlus,
   "workspaceGroup.rename": IconRename,
   "workspaceGroup.delete": IconTrash,
+  "workspaceGroup.deleteSession": IconTrash,
   "workspaceGroup.moveUp": IconArrowUp,
   "workspaceGroup.moveDown": IconArrowDown,
   "workspaceGroup.newSession": IconPlusCircle,

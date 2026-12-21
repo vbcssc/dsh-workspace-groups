@@ -120,6 +120,38 @@ describe("WorkspaceGroupsBrowser", () => {
     expect(actions.toggleWorkspaceExpanded).toHaveBeenCalledWith("w1")
   })
 
+  it("collapses and expands the whole tree from the toolbar", () => {
+    const actions = createActions()
+    const first = renderBrowser({ actions })
+    const collapse = screen.getByRole("button", { name: t("collapseAll") })
+    expect((collapse as HTMLButtonElement).disabled).toBe(false)
+    const toolbarButtons = first.container.querySelectorAll(".dsh-wg-toolbar button")
+    expect(toolbarButtons[toolbarButtons.length - 1]).toBe(collapse)
+    fireEvent.click(collapse)
+    expect(actions.setAllExpanded).toHaveBeenCalledWith(false)
+    first.unmount()
+
+    const expandActions = createActions()
+    renderBrowser({
+      actions: expandActions,
+      view: viewFixture({
+        workspaceExpanded: { w1: false },
+        groupCollapsed: { g1: true },
+        ungroupedCollapsed: { "u:w1": true, stray: true },
+      }),
+    })
+    expect(screen.queryByText("First session")).toBeNull()
+    const expand = screen.getByRole("button", { name: t("expandAll") })
+    fireEvent.click(expand)
+    expect(expandActions.setAllExpanded).toHaveBeenCalledWith(true)
+  })
+
+  it("disables the collapse-all control when there is nothing to collapse", () => {
+    renderBrowser({ sessions: sessionList(), workspaceSet: workspaceSnapshot([]) })
+    const button = screen.getByRole("button", { name: t("collapseAll") }) as HTMLButtonElement
+    expect(button.disabled).toBe(true)
+  })
+
   it("renders status glyphs for unread completion, failure, running and pending, and none for idle rows", () => {
     const statuses = new Map<string, SessionStatusLike>([
       ["s1", { completionUnread: true, completionFailed: false }],
@@ -204,6 +236,30 @@ describe("WorkspaceGroupsBrowser", () => {
     expect(actions.openSession).toHaveBeenCalledWith("s3", true)
     const filterButton = screen.getByRole("button", { name: t("archivedFilter.label") })
     expect(filterButton.className).toContain("dsh-wg-active")
+  })
+
+  it("asks for inline confirmation before deleting a session", () => {
+    const actions = createActions()
+    const ui: UiState = { ...INITIAL_UI_STATE, pendingDeleteSession: { sessionId: "s1", title: "First session" } }
+    const { container } = renderBrowser({ actions, ui })
+    const bar = mustQuery<HTMLElement>(container, ".dsh-wg-deletebar")
+    expect(bar.textContent).toContain(t("deleteSessionConfirm", { title: "First session" }))
+    expect(bar.getAttribute("aria-label")).toBe(t("deleteSession"))
+    fireEvent.click(screen.getByRole("button", { name: t("cancel") }))
+    expect(actions.closeDeleteSession).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole("button", { name: t("deleteSession") }))
+    expect(actions.confirmDeleteSession).toHaveBeenCalledTimes(1)
+    expect(actions.toggleWorkspaceExpanded).not.toHaveBeenCalled()
+  })
+
+  it("offers a new-session button on the ungrouped header", () => {
+    const { container, actions } = renderBrowser()
+    const header = mustQuery<HTMLElement>(container, ".dsh-wg-ungroupedrow")
+    const plus = header.querySelector('button[aria-label="' + t("newSessionInUngrouped") + '"]')
+    if (plus === null) throw new Error("missing ungrouped new session button")
+    fireEvent.click(plus)
+    expect(actions.startSession).toHaveBeenCalledWith("w1")
+    expect(actions.toggleUngroupedCollapsed).not.toHaveBeenCalled()
   })
 
   it("wires toolbar, row hover actions and context-menu openings", async () => {

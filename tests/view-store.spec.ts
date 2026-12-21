@@ -120,6 +120,36 @@ describe("ViewStore", () => {
     expect(store.getSnapshot().watermarks["k"]).toBe(4)
   })
 
+  it("collapses every listed section in one write and expands back to defaults", () => {
+    const storage = new FakeStorage()
+    const store = new ViewStore(storage)
+    store.setWatermark("g:g1", 5)
+    store.setArchivedFilter("only")
+    let emissions = 0
+    store.subscribe(() => { emissions += 1 })
+    store.collapseAll(["w1", "w2", ""], ["g1", "g2"], ["u:w1", "u:w2", "stray"])
+    expect(store.getSnapshot()).toEqual({
+      workspaceExpanded: { w1: false, w2: false },
+      groupCollapsed: { g1: true, g2: true },
+      ungroupedCollapsed: { "u:w1": true, "u:w2": true, stray: true },
+      archivedFilter: "only",
+      watermarks: { "g:g1": 5 },
+    })
+    expect(emissions).toBe(1)
+    expect(new ViewStore(storage).getSnapshot()).toEqual(store.getSnapshot())
+    store.expandAll()
+    expect(store.getSnapshot()).toEqual({
+      workspaceExpanded: {},
+      groupCollapsed: {},
+      ungroupedCollapsed: {},
+      archivedFilter: "only",
+      watermarks: { "g:g1": 5 },
+    })
+    expect(emissions).toBe(2)
+    store.expandAll()
+    expect(emissions).toBe(2)
+  })
+
   it("restores from corrupt stored JSON with defaults", () => {
     const storage = new FakeStorage()
     storage.data.set(VIEW_STORAGE_KEY, "{broken")

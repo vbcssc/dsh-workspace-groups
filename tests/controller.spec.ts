@@ -143,6 +143,7 @@ describe("GroupController commands", () => {
     await controller.moveGroup("w1", "g_1", 2)
     await controller.assignSession("w1", "s1", "g_1")
     await controller.assignSession("w1", "s1", null)
+    await controller.removeSession("s1")
     const bodies = calls.map(call => (JSON.parse(String(call.init?.body)) as { command: unknown }).command)
     expect(bodies).toEqual([
       { type: "group.create", workspaceId: "w1", name: "A" },
@@ -151,6 +152,7 @@ describe("GroupController commands", () => {
       { type: "group.move", workspaceId: "w1", groupId: "g_1", toIndex: 2 },
       { type: "session.assign", workspaceId: "w1", sessionId: "s1", groupId: "g_1" },
       { type: "session.assign", workspaceId: "w1", sessionId: "s1", groupId: null },
+      { type: "session.remove", sessionId: "s1" },
     ])
   })
 

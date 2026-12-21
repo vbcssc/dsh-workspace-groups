@@ -3,7 +3,9 @@ import type { DragEvent, ReactElement } from "react"
 import type { Point } from "../contract.ts"
 import type { SessionNode } from "../tree.ts"
 import { timeLabel, type Translate } from "../time.ts"
+import { statusLabel, statusTone } from "../status.ts"
 import { IconMore, IconPin } from "../icons.tsx"
+import { StatusIcon } from "./StatusIcon.tsx"
 
 export interface SessionRowProps {
   readonly node: SessionNode
@@ -16,32 +18,11 @@ export interface SessionRowProps {
   readonly onDragEnd: () => void
 }
 
-function statusLabel(node: SessionNode, t: Translate): string | undefined {
-  switch (node.pendingInteraction) {
-    case "approval": return t("status.approval")
-    case "plan-review": return t("status.planReview")
-    case "question": return t("status.question")
-    case undefined: break
-  }
-  if (node.running) return t("status.running")
-  if (node.failed) return t("status.failed")
-  if (node.completed) return t("status.completed")
-  if (node.archived) return t("rowArchived")
-  return undefined
-}
-
-function statusClass(node: SessionNode): string {
-  if (node.pendingInteraction !== undefined) return " pending"
-  if (node.running) return " running"
-  if (node.failed) return " failed"
-  if (node.completed) return " completed"
-  if (node.archived) return " archived"
-  return ""
-}
 
 /** Session row: status dot, title, pin marker, relative time and menu button. */
 export function SessionRow({ node, now, t, dragging, onOpen, onMenu, onDragStart, onDragEnd }: SessionRowProps): ReactElement {
   const title = node.blank ? t("newSession") : (node.title !== "" ? node.title : t("untitled"))
+  const tone = statusTone(node)
   const label = statusLabel(node, t)
   const draggable = !node.blank && !node.archived && node.workspaceId !== ""
   const classes = [
@@ -71,7 +52,7 @@ export function SessionRow({ node, now, t, dragging, onOpen, onMenu, onDragStart
       onDragEnd={onDragEnd}
     >
       <span className="dsh-wg-slot">
-        <span className={`dsh-wg-dot${statusClass(node)}`} title={label} aria-label={label} role={label === undefined ? undefined : "img"} />
+        {tone === undefined || label === undefined ? null : <StatusIcon tone={tone} label={label} />}
       </span>
       <span className="dsh-wg-title">{title}</span>
       {node.pinned ? <span className="dsh-wg-pin" title={t("rowPinned")}><IconPin /></span> : null}

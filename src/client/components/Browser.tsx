@@ -6,7 +6,7 @@ import {
   deriveSearchResults, deriveTree,
   type SearchContent, type SearchResultNode, type SectionNode, type SessionNode, type WorkspaceTreeNode,
 } from "../tree.ts"
-import { SEARCH_DEBOUNCE_MS, sanitizeSearchQuery } from "../search.ts"
+import { SEARCH_DEBOUNCE_MS, isSearchDisabledError, sanitizeSearchQuery } from "../search.ts"
 import { GROUP_NAME_MAX_LENGTH } from "../../protocol.ts"
 import { IconChevronRight, IconClose, IconFilter, IconFolder, IconFolderPlus, IconMore, IconPlus, IconSearch, IconSidebarExpand } from "../icons.tsx"
 import { ErrorBanner, InlineInput, OverflowButton } from "./parts.tsx"
@@ -58,6 +58,7 @@ export function WorkspaceGroupsBrowser(props: BrowserProps): ReactElement {
   const [searchPending, setSearchPending] = useState(false)
   const [searchContent, setSearchContent] = useState<SearchContent | null>(null)
   const [searchError, setSearchError] = useState<string | null>(null)
+  const [searchDisabled, setSearchDisabled] = useState(false)
   const [now, setNow] = useState(() => Date.now())
   const [dragging, setDragging] = useState<DragPayload | null>(null)
   const [dropTarget, setDropTarget] = useState<string | null>(null)
@@ -76,6 +77,12 @@ export function WorkspaceGroupsBrowser(props: BrowserProps): ReactElement {
       setSearchError(null)
       return
     }
+    if (searchDisabled) {
+      setSearchPending(false)
+      setSearchContent(null)
+      setSearchError(null)
+      return
+    }
     const abort = new AbortController()
     setSearchPending(true)
     const timer = setTimeout(() => {
@@ -87,14 +94,20 @@ export function WorkspaceGroupsBrowser(props: BrowserProps): ReactElement {
       }).catch((error: unknown) => {
         if (abort.signal.aborted) return
         setSearchPending(false)
-        setSearchError(errorMessage(error))
+        if (isSearchDisabledError(error)) {
+          setSearchDisabled(true)
+          setSearchContent(null)
+          setSearchError(null)
+        } else {
+          setSearchError(errorMessage(error))
+        }
       })
     }, SEARCH_DEBOUNCE_MS)
     return () => {
       clearTimeout(timer)
       abort.abort()
     }
-  }, [searchOpen, trimmedQuery, searchSessions])
+  }, [searchOpen, trimmedQuery, searchSessions, searchDisabled])
 
   const tree = useMemo(() => deriveTree({
     list: sessions, workspaceSet: workspaceSnapshot, statuses, groups: controller.state, view,
@@ -460,6 +473,7 @@ export function WorkspaceGroupsBrowser(props: BrowserProps): ReactElement {
             error={searchError}
             results={searchResults}
             limit={actions.searchResultLimit}
+            contentSearchDisabled={searchDisabled}
             t={t}
             onOpen={openResult}
             onMenu={openResultMenu}

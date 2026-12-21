@@ -3,42 +3,38 @@ import type { ReactElement } from "react"
 import type { Point } from "../contract.ts"
 import type { SearchResultNode, SearchResultSet } from "../tree.ts"
 import type { Translate } from "../time.ts"
+import { statusLabel, statusTone } from "../status.ts"
+import { StatusIcon } from "./StatusIcon.tsx"
 
 export interface SearchResultsProps {
   readonly pending: boolean
   readonly error: string | null
   readonly results: SearchResultSet | null
   readonly limit: number
+  readonly contentSearchDisabled: boolean
   readonly t: Translate
   readonly onOpen: (item: SearchResultNode) => void
   readonly onMenu: (item: SearchResultNode, point: Point) => void
 }
 
-function resultDot(item: SearchResultNode): string {
-  if (item.pendingInteraction !== undefined) return " pending"
-  if (item.running) return " running"
-  if (item.failed) return " failed"
-  if (item.completed) return " completed"
-  if (item.archived) return " archived"
-  return ""
-}
 
-/** Renders loading, failure, empty, or merged result rows with a refine hint. */
-export function SearchResults({ pending, error, results, limit, t, onOpen, onMenu }: SearchResultsProps): ReactElement {
-  if (error !== null) {
-    return <div className="dsh-wg-error" role="alert"><span className="dsh-wg-error-text">{error}</span></div>
-  }
-  if (results === null) {
-    return <div className="dsh-wg-empty">{pending ? t("searchPending") : t("searchNoResults")}</div>
-  }
-  if (results.items.length === 0) {
-    return <div className="dsh-wg-empty">{pending ? t("searchPending") : t("searchNoResults")}</div>
-  }
+/** Renders local matches, an optional search failure, and status hints below the rows. */
+export function SearchResults({
+  pending, error, results, limit, contentSearchDisabled, t, onOpen, onMenu,
+}: SearchResultsProps): ReactElement {
+  const emptyLabel = pending ? t("searchPending") : t("searchNoResults")
   return (
     <>
-      {results.items.map((item) => {
+      {error === null ? null : (
+        <div className="dsh-wg-error" role="alert"><span className="dsh-wg-error-text">{error}</span></div>
+      )}
+      {results === null || results.items.length === 0 ? (
+        <div className="dsh-wg-empty">{emptyLabel}</div>
+      ) : results.items.map((item) => {
         const title = item.title !== "" ? item.title : t("untitled")
         const classes = ["dsh-wg-searchresult", item.archived ? "archived" : ""].filter(Boolean).join(" ")
+        const tone = statusTone(item)
+        const label = statusLabel(item, t)
         return (
           <button
             key={item.id}
@@ -52,7 +48,9 @@ export function SearchResults({ pending, error, results, limit, t, onOpen, onMen
             }}
           >
             <span className="dsh-wg-result-heading">
-              <span className={`dsh-wg-dot${resultDot(item)}`} />
+              <span className="dsh-wg-result-dotslot">
+                {tone === undefined || label === undefined ? null : <StatusIcon tone={tone} label={label} />}
+              </span>
               <span className="dsh-wg-result-title">{title}</span>
             </span>
             <span className="dsh-wg-result-meta">
@@ -63,8 +61,13 @@ export function SearchResults({ pending, error, results, limit, t, onOpen, onMen
           </button>
         )
       })}
-      {results.hasMore ? <div className="dsh-wg-more">{t("searchHasMore", { n: limit })}</div> : null}
-      {pending ? <div className="dsh-wg-more">{t("searchPending")}</div> : null}
+      {results !== null && results.items.length > 0 && results.hasMore
+        ? <div className="dsh-wg-more">{t("searchHasMore", { n: limit })}</div>
+        : null}
+      {pending && results !== null && results.items.length > 0
+        ? <div className="dsh-wg-more">{t("searchPending")}</div>
+        : null}
+      {contentSearchDisabled ? <div className="dsh-wg-more">{t("searchContentDisabled")}</div> : null}
     </>
   )
 }

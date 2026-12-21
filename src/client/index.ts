@@ -5,6 +5,7 @@ import { INITIAL_UI_STATE, SnapshotStore, errorMessage, type UiState } from "./u
 import { NS, dictionaries } from "./locales.ts"
 import { STYLE_ID, STYLES } from "./styles.ts"
 import { registerMenus } from "./menus.ts"
+import { SessionSearchError } from "./search.ts"
 import { WorkspaceGroupsBrowser } from "./components/Browser.tsx"
 import type { BrowserActions, ClientContext } from "./contract.ts"
 
@@ -101,7 +102,7 @@ export function apply(ctx: ClientContext): void {
     searchSessions: async (query, signal) => {
       const result = await ctx.sessions.search(query, signal)
       if (!result.ok || result.value === undefined) {
-        throw new Error(result.error?.message ?? "search failed")
+        throw new SessionSearchError(result.error?.message ?? "search failed", result.error?.code)
       }
       return result.value
     },

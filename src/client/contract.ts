@@ -23,7 +23,7 @@ export interface WorkspaceSnapshotLike extends WorkspaceSetLike {
 export interface SessionSearchResult {
   readonly ok: boolean
   readonly value?: SearchContent
-  readonly error?: { readonly message: string }
+  readonly error?: { readonly message: string; readonly code?: string }
 }
 
 export interface SessionsService {

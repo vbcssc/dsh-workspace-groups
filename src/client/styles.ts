@@ -270,25 +270,37 @@ export const STYLES = `
   width: 12px;
   height: 12px;
 }
-.dsh-wg-dot {
+.dsh-wg-ind {
   flex: none;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--dsw-alias-label-tertiary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 20px;
 }
-.dsh-wg-dot.running,
-.dsh-wg-dot.pending {
-  background: var(--dsw-alias-state-business-primary);
+.dsh-wg-ind > svg {
+  display: block;
+  width: 14px;
+  height: 14px;
+  transform-origin: center;
 }
-.dsh-wg-dot.completed {
-  background: var(--dsw-alias-state-success-primary);
+.dsh-wg-ind.pending,
+.dsh-wg-ind.running {
+  color: var(--dsw-alias-state-business-primary);
 }
-.dsh-wg-dot.failed {
-  background: var(--dsw-alias-state-error-primary);
+.dsh-wg-ind.completed {
+  color: var(--dsw-alias-state-success-primary);
 }
-.dsh-wg-dot.archived {
-  background: var(--dsw-alias-label-caption);
+.dsh-wg-ind.failed {
+  color: var(--dsw-alias-state-error-primary);
+}
+.dsh-wg-ind.running > svg {
+  animation: dsh-wg-spin 0.9s linear infinite;
+}
+@keyframes dsh-wg-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 .dsh-wg-actions {
   flex: none;
@@ -402,6 +414,14 @@ export const STYLES = `
   align-items: center;
   gap: 6px;
   min-width: 0;
+}
+.dsh-wg-result-dotslot {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 20px;
 }
 .dsh-wg-result-title {
   flex: 1;
@@ -529,6 +549,9 @@ export const STYLES = `
 @media (prefers-reduced-motion: reduce) {
   .dsh-wg-chevron {
     transition: none;
+  }
+  .dsh-wg-ind.running > svg {
+    animation: none;
   }
 }
 `

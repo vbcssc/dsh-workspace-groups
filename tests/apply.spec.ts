@@ -129,7 +129,13 @@ describe("client apply", () => {
     expect(await actions.searchSessions("query", signal)).toEqual(content)
     expect(fake.spies.searchSessions).toHaveBeenCalledWith("query", signal)
     vi.mocked(fake.ctx.sessions.search).mockResolvedValueOnce({ ok: false, error: { message: "bad" } })
-    await expect(actions.searchSessions("query", signal)).rejects.toThrow("bad")
+    await expect(actions.searchSessions("query", signal)).rejects.toMatchObject({ name: "SessionSearchError", message: "bad", code: undefined })
+    vi.mocked(fake.ctx.sessions.search).mockResolvedValueOnce({
+      ok: false, error: { message: "session search is disabled", code: "SESSION_QUERY_SEARCH_DISABLED" },
+    })
+    await expect(actions.searchSessions("query", signal)).rejects.toMatchObject({
+      name: "SessionSearchError", code: "SESSION_QUERY_SEARCH_DISABLED",
+    })
 
     actions.openSessionMenu("s1", "One", { x: 1, y: 2 })
     actions.openWorkspaceMenu("w1", { x: 3, y: 4 })

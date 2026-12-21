@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { WorkspaceGroupsBrowser } from "../src/client/components/Browser.tsx"
 import { SearchResults } from "../src/client/components/SearchResults.tsx"
 import { STYLES } from "../src/client/styles.ts"
+import { SessionSearchError, isSearchDisabledError } from "../src/client/search.ts"
 import type { BrowserActions, BrowserProps, WorkspaceSnapshotLike } from "../src/client/contract.ts"
 import type { GroupControllerSnapshot } from "../src/client/controller.ts"
 import type { GroupState } from "../src/protocol.ts"
@@ -119,46 +120,86 @@ describe("WorkspaceGroupsBrowser", () => {
     expect(actions.toggleWorkspaceExpanded).toHaveBeenCalledWith("w1")
   })
 
-  it("marks unread completions green and failures red with failures taking precedence", () => {
+  it("renders status glyphs for unread completion, failure, running and pending, and none for idle rows", () => {
     const statuses = new Map<string, SessionStatusLike>([
       ["s1", { completionUnread: true, completionFailed: false }],
       ["s2", { completionUnread: true, completionFailed: true }],
+      ["s4", { running: true }],
+      ["s5", { pendingInteraction: { kind: "question" } }],
     ])
-    const { container } = renderBrowser({ statuses })
-    const dot = (id: string): HTMLElement => mustQuery<HTMLElement>(container, `[data-session-id="${id}"] .dsh-wg-dot`)
-    expect(dot("s1").className).toContain("completed")
-    expect(dot("s1").getAttribute("title")).toBe(t("status.completed"))
-    expect(dot("s2").className).toContain("failed")
-    expect(dot("s2").getAttribute("title")).toBe(t("status.failed"))
-    expect(STYLES).toContain(".dsh-wg-dot.completed {\n  background: var(--dsw-alias-state-success-primary);")
-    expect(STYLES).toContain(".dsh-wg-dot.failed {\n  background: var(--dsw-alias-state-error-primary);")
+    const sessions = sessionList(
+      sessionFixture("s1", "First session", 1000),
+      sessionFixture("s2", "Second session", 2000),
+      sessionFixture("s3", "Archived one", 300),
+      sessionFixture("s4", "Running session", 400),
+      sessionFixture("s5", "Waiting session", 500),
+      sessionFixture("s6", "Idle session", 600),
+    )
+    const workspaceSet = workspaceSnapshot(
+      [workspaceFixture("w1", "Alpha", ["s1", "s2", "s3", "s4", "s5", "s6"])],
+      { archivedSessionIds: ["s3"] },
+    )
+    const { container } = renderBrowser({ statuses, sessions, workspaceSet })
+    const ind = (id: string): HTMLElement => mustQuery<HTMLElement>(container, `[data-session-id="${id}"] .dsh-wg-ind`)
+    expect(ind("s1").className).toContain("completed")
+    expect(ind("s1").getAttribute("title")).toBe(t("status.completed"))
+    expect(ind("s2").className).toContain("failed")
+    expect(ind("s2").getAttribute("title")).toBe(t("status.failed"))
+    expect(ind("s4").className).toContain("running")
+    expect(ind("s4").getAttribute("title")).toBe(t("status.running"))
+    expect(ind("s4").querySelector("svg.dsh-wg-spinner")).not.toBeNull()
+    expect(ind("s5").className).toContain("pending")
+    expect(ind("s5").getAttribute("title")).toBe(t("status.question"))
+    const idle = mustQuery<HTMLElement>(container, '[data-session-id="s6"]')
+    expect(idle.querySelector(".dsh-wg-ind")).toBeNull()
+    expect(idle.querySelector(".dsh-wg-slot")).not.toBeNull()
+    expect(STYLES).toContain(".dsh-wg-ind.running > svg {\n  animation: dsh-wg-spin 0.9s linear infinite;\n}")
+    expect(STYLES).toContain("@keyframes dsh-wg-spin")
+    expect(STYLES).toContain(".dsh-wg-ind.completed {\n  color: var(--dsw-alias-state-success-primary);\n}")
+    expect(STYLES).toContain(".dsh-wg-ind.failed {\n  color: var(--dsw-alias-state-error-primary);\n}")
+    expect(STYLES).not.toContain(".dsh-wg-dot")
   })
 
-  it("marks failed search results as failed rather than completed", () => {
-    const item = (id: string, failed: boolean): SearchResultNode => ({
+  it("renders matching status glyphs in search results and hides idle ones", () => {
+    const item = (id: string, state: "idle" | "completed" | "failed" | "running" | "pending"): SearchResultNode => ({
       id, title: id, workspaceLabel: "Alpha", groupLabel: null, workspaceId: "w1",
-      running: false, runningSubagentCount: 0, completed: true, failed, archived: false,
+      running: state === "running", runningSubagentCount: 0,
+      completed: state === "completed", failed: state === "failed", archived: false,
+      pendingInteraction: state === "pending" ? "question" : undefined,
     })
     const view = render(
       <SearchResults
         pending={false}
         error={null}
-        results={{ items: [item("ok", false), item("bad", true)], hasMore: false }}
+        results={{
+          items: [
+            item("idle", "idle"), item("ok", "completed"), item("bad", "failed"),
+            item("live", "running"), item("waiting", "pending"),
+          ],
+          hasMore: false,
+        }}
         limit={20}
+        contentSearchDisabled={false}
         t={t}
         onOpen={() => {}}
         onMenu={() => {}}
       />,
     )
-    const dots = view.container.querySelectorAll(".dsh-wg-searchresult .dsh-wg-dot")
-    expect(dots[0]?.className).toBe("dsh-wg-dot completed")
-    expect(dots[1]?.className).toBe("dsh-wg-dot failed")
+    const rows = view.container.querySelectorAll(".dsh-wg-searchresult")
+    expect(rows[0]?.querySelector(".dsh-wg-result-dotslot")).not.toBeNull()
+    expect(rows[0]?.querySelector(".dsh-wg-ind")).toBeNull()
+    expect(rows[1]?.querySelector(".dsh-wg-ind")?.className).toBe("dsh-wg-ind completed")
+    expect(rows[2]?.querySelector(".dsh-wg-ind")?.className).toBe("dsh-wg-ind failed")
+    expect(rows[3]?.querySelector(".dsh-wg-ind")?.className).toBe("dsh-wg-ind running")
+    expect(rows[4]?.querySelector(".dsh-wg-ind")?.className).toBe("dsh-wg-ind pending")
+    expect(rows[4]?.querySelector(".dsh-wg-ind")?.getAttribute("title")).toBe(t("status.question"))
   })
 
   it("shows archived sessions when filtered and passes the archived flag on open", () => {
     const { container, actions } = renderBrowser({ view: viewFixture({ archivedFilter: "show" }) })
     const archivedRow = mustQuery<HTMLElement>(container, '[data-session-id="s3"]')
     expect(archivedRow.className).toContain("archived")
+    expect(archivedRow.querySelector(".dsh-wg-ind")).toBeNull()
     fireEvent.click(archivedRow)
     expect(actions.openSession).toHaveBeenCalledWith("s3", true)
     const filterButton = screen.getByRole("button", { name: t("archivedFilter.label") })
@@ -334,18 +375,51 @@ describe("WorkspaceGroupsBrowser", () => {
     expect(container.querySelector(".dsh-wg-wsrow")).not.toBeNull()
   })
 
-  it("shows a search failure and reopens the tree when the query is cleared", async () => {
+  it("shows a search failure beside local matches and reopens the tree when the query is cleared", async () => {
     const actions = createActions()
     vi.mocked(actions.searchSessions).mockRejectedValueOnce(new Error("search down"))
     const { container } = renderBrowser({ actions })
     fireEvent.click(screen.getByRole("button", { name: t("searchAria") }))
-    fireEvent.change(screen.getByPlaceholderText(t("searchPlaceholder")), { target: { value: "zzz" } })
+    fireEvent.change(screen.getByPlaceholderText(t("searchPlaceholder")), { target: { value: "First" } })
     await waitFor(() => {
       expect(screen.getByRole("alert").textContent).toContain("search down")
     }, { timeout: 2000 })
+    expect(container.querySelector('.dsh-wg-searchresult[data-session-id="s1"]')).not.toBeNull()
+    expect(screen.queryByText(t("searchContentDisabled"))).toBeNull()
     fireEvent.click(screen.getByRole("button", { name: t("searchClear") }))
     expect(container.querySelector(".dsh-wg-search-input")).toBeNull()
     expect(screen.queryByRole("alert")).toBeNull()
+  })
+
+  it("falls back to local matches when the deployment disables content search", async () => {
+    const actions = createActions()
+    const disabled = new SessionSearchError(
+      'session search failed: SessionQueryError: session search is disabled: this deployment configures the session-query index with openAt "never"',
+      "SESSION_QUERY_SEARCH_DISABLED",
+    )
+    vi.mocked(actions.searchSessions).mockRejectedValueOnce(disabled)
+    const { container } = renderBrowser({ actions })
+    fireEvent.click(screen.getByRole("button", { name: t("searchAria") }))
+    const input = screen.getByPlaceholderText(t("searchPlaceholder"))
+    fireEvent.change(input, { target: { value: "First" } })
+    await waitFor(() => {
+      expect(actions.searchSessions).toHaveBeenCalledTimes(1)
+      expect(container.querySelector('.dsh-wg-searchresult[data-session-id="s1"]')).not.toBeNull()
+    }, { timeout: 2000 })
+    expect(screen.queryByRole("alert")).toBeNull()
+    expect(screen.getByText(t("searchContentDisabled"))).toBeTruthy()
+    fireEvent.change(input, { target: { value: "Second" } })
+    await waitFor(() => {
+      expect(container.querySelector('.dsh-wg-searchresult[data-session-id="s2"]')).not.toBeNull()
+    })
+    expect(actions.searchSessions).toHaveBeenCalledTimes(1)
+  })
+
+  it("recognizes search-disabled failures from message text alone", () => {
+    expect(isSearchDisabledError(new Error("session search is disabled: openAt never"))).toBe(true)
+    expect(isSearchDisabledError({ code: "SESSION_QUERY_SEARCH_DISABLED" })).toBe(true)
+    expect(isSearchDisabledError(new Error("network down"))).toBe(false)
+    expect(isSearchDisabledError("SESSION_QUERY_SEARCH_DISABLED")).toBe(true)
   })
 
   it("drops sessions on group and ungrouped headers within their workspace", async () => {

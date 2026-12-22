@@ -150,6 +150,22 @@ export function WorkspaceGroupsBrowser(props: BrowserProps): ReactElement {
     actions.openSessionMenu(node.id, title, point)
   }
 
+  const archiveNode = (node: SessionNode): void => {
+    void actions.archiveSession(node.id)
+  }
+
+  const unarchiveNode = (node: SessionNode): void => {
+    void actions.unarchiveSession(node.id)
+  }
+
+  const pinNode = (node: SessionNode): void => {
+    void actions.pinSession(node.id)
+  }
+
+  const unpinNode = (node: SessionNode): void => {
+    void actions.unpinSession(node.id)
+  }
+
   const openResult = (item: SearchResultNode): void => {
     if (item.archived) return
     actions.openSession(item.id, false)
@@ -212,6 +228,10 @@ export function WorkspaceGroupsBrowser(props: BrowserProps): ReactElement {
       t={t}
       dragging={dragging !== null && dragging.sessionId === session.id}
       onOpen={openNode}
+      onArchive={archiveNode}
+      onUnarchive={unarchiveNode}
+      onPin={pinNode}
+      onUnpin={unpinNode}
       onMenu={openNodeMenu}
       onDragStart={handleDragStart}
       onDragEnd={handleDragEnd}

@@ -224,6 +224,9 @@ export const STYLES = `
 .dsh-wg-iconbtn.dsh-wg-active {
   color: var(--dsw-alias-state-business-primary);
 }
+.dsh-wg-rowbtn.dsh-wg-pinbtn-active {
+  color: var(--dsw-alias-label-primary);
+}
 .dsh-wg-title {
   flex: 1;
   min-width: 0;
@@ -259,20 +262,6 @@ export const STYLES = `
   line-height: 16px;
   color: var(--dsw-alias-label-tertiary);
   margin-inline-end: -1px;
-}
-.dsh-wg-pin {
-  display: inline-flex;
-  flex: none;
-  width: 16px;
-  height: 20px;
-  align-items: center;
-  justify-content: center;
-  margin-left: 6px;
-  color: var(--dsw-alias-label-caption);
-}
-.dsh-wg-pin > svg {
-  width: 12px;
-  height: 12px;
 }
 .dsh-wg-ind {
   flex: none;
@@ -313,6 +302,9 @@ export const STYLES = `
   gap: 12px;
   margin-left: 1px;
 }
+.dsh-wg-session .dsh-wg-actions {
+  gap: 4px;
+}
 .dsh-wg-grouprow .dsh-wg-actions,
 .dsh-wg-ungroupedrow .dsh-wg-actions {
   gap: 4px;
@@ -321,8 +313,12 @@ export const STYLES = `
 @media (hover: hover) {
   .dsh-wg-row:hover .dsh-wg-actions,
   .dsh-wg-row:focus-within .dsh-wg-actions,
-  .dsh-wg-row.menu-open .dsh-wg-actions {
+  .dsh-wg-row.menu-open .dsh-wg-actions,
+  .dsh-wg-row.pinned .dsh-wg-actions {
     display: inline-flex;
+  }
+  .dsh-wg-row.pinned:not(:hover):not(:focus-within):not(.menu-open) .dsh-wg-actions > .dsh-wg-rowbtn:not(.dsh-wg-pinbtn) {
+    display: none;
   }
   .dsh-wg-session:hover .dsh-wg-title,
   .dsh-wg-session.menu-open .dsh-wg-title {

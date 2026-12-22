@@ -17,6 +17,15 @@ export const inject = ["slots", "locale", "uiWorkspace", "contextMenus", "worksp
 
 const POLL_INTERVAL_MS = 10_000
 
+function archiveFailureMessage(error: unknown, t: Translate): string {
+  if (error instanceof Error && error.name === "WorkspaceArchiveError") {
+    const rpcError = (error as Error & { readonly rpcError?: { readonly code?: unknown } }).rpcError
+    if (rpcError?.code === "workspace/session-active") return t("archiveSessionBlocked.running")
+    if (rpcError?.code === "session/not-found") return t("archiveSessionBlocked.notFound")
+  }
+  return t("archiveSessionFailed", { detail: errorMessage(error) })
+}
+
 function deleteBlockedMessage(outcome: { readonly reason: string; readonly detail: string | undefined }, t: Translate): string {
   switch (outcome.reason) {
     case "running": return t("deleteSessionBlocked.running")
@@ -108,6 +117,38 @@ export function apply(ctx: ClientContext): void {
       } catch (error) {
         setActionError(error)
         return false
+      }
+    },
+    archiveSession: async (sessionId) => {
+      try {
+        await ctx.uiWorkspace.archiveSession(sessionId)
+        clearActionError()
+      } catch (error) {
+        setActionError(archiveFailureMessage(error, t))
+      }
+    },
+    unarchiveSession: async (sessionId) => {
+      try {
+        await ctx.uiWorkspace.unarchiveSession(sessionId)
+        clearActionError()
+      } catch (error) {
+        setActionError(t("unarchiveSessionFailed", { detail: errorMessage(error) }))
+      }
+    },
+    pinSession: async (sessionId) => {
+      try {
+        await ctx.uiWorkspace.pinSession(sessionId)
+        clearActionError()
+      } catch (error) {
+        setActionError(t("pinSessionFailed", { detail: errorMessage(error) }))
+      }
+    },
+    unpinSession: async (sessionId) => {
+      try {
+        await ctx.uiWorkspace.unpinSession(sessionId)
+        clearActionError()
+      } catch (error) {
+        setActionError(t("unpinSessionFailed", { detail: errorMessage(error) }))
       }
     },
     archiveAllSessions: async (workspaceId) => {

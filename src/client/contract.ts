@@ -44,6 +44,10 @@ export interface UiWorkspaceService {
   openSession(target: string): void
   startSession(workspaceId?: string): void
   connectWorkspace(workspaceId: string): Promise<string>
+  archiveSession(sessionId: string, options?: { readonly stopActivity?: boolean }): Promise<void>
+  unarchiveSession(sessionId: string): Promise<void>
+  pinSession(sessionId: string): Promise<void>
+  unpinSession(sessionId: string): Promise<void>
   archiveAllSessions(workspaceId: string): Promise<readonly string[]>
   pickDirectory(): Promise<string | null>
 }
@@ -141,6 +145,10 @@ export interface BrowserActions {
   addWorkspace(): Promise<void>
   renameWorkspace(workspaceId: string, name: string): Promise<boolean>
   deleteWorkspace(workspaceId: string): Promise<boolean>
+  archiveSession(sessionId: string): Promise<void>
+  unarchiveSession(sessionId: string): Promise<void>
+  pinSession(sessionId: string): Promise<void>
+  unpinSession(sessionId: string): Promise<void>
   archiveAllSessions(workspaceId: string): Promise<void>
   requestDeleteSession(sessionId: string, title: string): void
   closeDeleteSession(): void

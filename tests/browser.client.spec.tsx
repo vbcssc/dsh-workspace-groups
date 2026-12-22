@@ -303,6 +303,85 @@ describe("WorkspaceGroupsBrowser", () => {
     await waitFor(() => { expect(actions.addWorkspace).toHaveBeenCalled() })
   })
 
+  it("archives a session from the row action without opening it", () => {
+    const actions = createActions()
+    const { container } = renderBrowser({ actions })
+    const row = mustQuery<HTMLElement>(container, '[data-session-id="s1"]')
+    const archive = row.querySelector('button[aria-label="' + t("actions.archiveSession", { name: "First session" }) + '"]')
+    if (archive === null) throw new Error("missing archive button")
+    expect(archive.getAttribute("title")).toBe(t("archiveSession"))
+    fireEvent.click(archive)
+    expect(actions.archiveSession).toHaveBeenCalledWith("s1")
+    expect(actions.openSession).not.toHaveBeenCalled()
+    expect(actions.openSessionMenu).not.toHaveBeenCalled()
+  })
+
+  it("pins and unpins a session from the row button left of archive without opening it", () => {
+    const actions = createActions()
+    const { container } = renderBrowser({ actions })
+    const row = mustQuery<HTMLElement>(container, '[data-session-id="s1"]')
+    const buttons = [...row.querySelectorAll(".dsh-wg-actions button")]
+    const pin = buttons[0]
+    const archive = buttons[1]
+    if (pin === undefined || archive === undefined) throw new Error("missing row action buttons")
+    expect(pin.getAttribute("aria-label")).toBe(t("actions.pinSession", { name: "First session" }))
+    expect(pin.getAttribute("title")).toBe(t("pinSession"))
+    expect(pin.getAttribute("aria-pressed")).toBe("false")
+    expect(pin.className).not.toContain("dsh-wg-pinbtn-active")
+    expect(archive.getAttribute("aria-label")).toBe(t("actions.archiveSession", { name: "First session" }))
+    fireEvent.click(pin)
+    expect(actions.pinSession).toHaveBeenCalledWith("s1")
+    expect(actions.unpinSession).not.toHaveBeenCalled()
+    expect(actions.openSession).not.toHaveBeenCalled()
+    expect(actions.openSessionMenu).not.toHaveBeenCalled()
+  })
+
+  it("shows an active unpin button on pinned rows and omits the pin button on archived rows", () => {
+    const actions = createActions()
+    const { container } = renderBrowser({
+      actions,
+      view: viewFixture({ archivedFilter: "show" }),
+      workspaceSet: workspaceSnapshot(
+        [workspaceFixture("w1", "Alpha", ["s1", "s2", "s3"])],
+        { archivedSessionIds: ["s3"], pinnedSessionIds: ["s1"] },
+      ),
+    })
+    const pinnedRow = mustQuery<HTMLElement>(container, '[data-session-id="s1"]')
+    expect(pinnedRow.className).toContain("pinned")
+    expect(pinnedRow.querySelector(".dsh-wg-pin")).toBeNull()
+    const plainRow = mustQuery<HTMLElement>(container, '[data-session-id="s2"]')
+    expect(plainRow.className).not.toContain("pinned")
+    const unpin = pinnedRow.querySelector('button[aria-label="' + t("actions.unpinSession", { name: "First session" }) + '"]')
+    if (unpin === null) throw new Error("missing unpin button")
+    expect(unpin.getAttribute("aria-pressed")).toBe("true")
+    expect(unpin.getAttribute("title")).toBe(t("unpinSession"))
+    expect(unpin.className).toContain("dsh-wg-pinbtn-active")
+    fireEvent.click(unpin)
+    expect(actions.unpinSession).toHaveBeenCalledWith("s1")
+    expect(actions.pinSession).not.toHaveBeenCalled()
+
+    const archivedRow = mustQuery<HTMLElement>(container, '[data-session-id="s3"]')
+    expect(archivedRow.querySelector('button[aria-label="' + t("actions.pinSession", { name: "Archived one" }) + '"]')).toBeNull()
+    expect(archivedRow.querySelector('button[aria-label="' + t("actions.unpinSession", { name: "Archived one" }) + '"]')).toBeNull()
+    expect(archivedRow.querySelector('button[aria-label="' + t("actions.unarchiveSession", { name: "Archived one" }) + '"]')).not.toBeNull()
+    expect(STYLES).toContain(".dsh-wg-rowbtn.dsh-wg-pinbtn-active")
+    expect(STYLES).toContain(".dsh-wg-row.pinned .dsh-wg-actions")
+    expect(STYLES).not.toContain(".dsh-wg-pin {")
+  })
+
+  it("offers unarchive on archived rows shown by the filter", () => {
+    const actions = createActions()
+    const { container } = renderBrowser({ actions, view: viewFixture({ archivedFilter: "show" }) })
+    const row = mustQuery<HTMLElement>(container, '[data-session-id="s3"]')
+    const unarchive = row.querySelector('button[aria-label="' + t("actions.unarchiveSession", { name: "Archived one" }) + '"]')
+    if (unarchive === null) throw new Error("missing unarchive button")
+    expect(unarchive.getAttribute("title")).toBe(t("unarchiveSession"))
+    fireEvent.click(unarchive)
+    expect(actions.unarchiveSession).toHaveBeenCalledWith("s3")
+    expect(actions.archiveSession).not.toHaveBeenCalled()
+    expect(actions.openSession).not.toHaveBeenCalled()
+  })
+
   it("submits an inline new group on Enter and cancels on Escape", async () => {
     const actions = createActions()
     vi.mocked(actions.createGroup).mockResolvedValueOnce(true)

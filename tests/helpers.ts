@@ -47,6 +47,10 @@ export interface FakeContext {
     readonly openSession: ReturnType<typeof vi.fn>
     readonly startSession: ReturnType<typeof vi.fn>
     readonly connectWorkspace: ReturnType<typeof vi.fn>
+    readonly archiveSession: ReturnType<typeof vi.fn>
+    readonly unarchiveSession: ReturnType<typeof vi.fn>
+    readonly pinSession: ReturnType<typeof vi.fn>
+    readonly unpinSession: ReturnType<typeof vi.fn>
     readonly archiveAllSessions: ReturnType<typeof vi.fn>
     readonly pickDirectory: ReturnType<typeof vi.fn>
     readonly createWorkspace: ReturnType<typeof vi.fn>
@@ -128,6 +132,10 @@ export function createActions(): BrowserActions {
     addWorkspace: vi.fn(async () => {}),
     renameWorkspace: vi.fn(async () => false),
     deleteWorkspace: vi.fn(async () => false),
+    archiveSession: vi.fn(async () => {}),
+    unarchiveSession: vi.fn(async () => {}),
+    pinSession: vi.fn(async () => {}),
+    unpinSession: vi.fn(async () => {}),
     archiveAllSessions: vi.fn(async () => {}),
     requestDeleteSession: vi.fn(),
     closeDeleteSession: vi.fn(),
@@ -165,6 +173,10 @@ export function createFakeContext(): FakeContext {
   const openSession = vi.fn()
   const startSession = vi.fn()
   const connectWorkspace = vi.fn(async () => "session-new")
+  const archiveSession = vi.fn(async () => {})
+  const unarchiveSession = vi.fn(async () => {})
+  const pinSession = vi.fn(async () => {})
+  const unpinSession = vi.fn(async () => {})
   const archiveAllSessions = vi.fn(async () => [] as readonly string[])
   const pickDirectory = vi.fn(async () => null as string | null)
   const createWorkspace = vi.fn(async () => undefined)
@@ -207,6 +219,10 @@ export function createFakeContext(): FakeContext {
       openSession,
       startSession,
       connectWorkspace,
+      archiveSession,
+      unarchiveSession,
+      pinSession,
+      unpinSession,
       archiveAllSessions,
       pickDirectory,
     },
@@ -242,7 +258,7 @@ export function createFakeContext(): FakeContext {
   return {
     ctx, effects, slotRegistrations, injectedSlotKeys, menuContributions, openedMenus, registeredLocales, workspaceList: list, sessionsList,
     spies: {
-      openSession, startSession, connectWorkspace, archiveAllSessions, pickDirectory,
+      openSession, startSession, connectWorkspace, archiveSession, unarchiveSession, pinSession, unpinSession, archiveAllSessions, pickDirectory,
       createWorkspace, renameWorkspace, deleteWorkspace, searchSessions, refreshSessions,
     },
     disposeAll() {

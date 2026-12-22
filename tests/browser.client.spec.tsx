@@ -579,6 +579,43 @@ describe("WorkspaceGroupsBrowser", () => {
     })
   })
 
+  it("accepts drops anywhere inside an expanded group or ungrouped section", async () => {
+    const actions = createActions()
+    const { container } = renderBrowser({ actions })
+    const section = mustQuery<HTMLElement>(container, '.dsh-wg-section[data-group-id="g1"]')
+    const groupHeader = mustQuery<HTMLElement>(section, ".dsh-wg-grouprow")
+    const targetRow = mustQuery<HTMLElement>(section, '[data-session-id="s1"]')
+    const source = mustQuery<HTMLElement>(container, '[data-session-id="s2"]')
+    const dataTransfer = dragData()
+    fireEvent.dragStart(source, { dataTransfer })
+    fireEvent.dragOver(targetRow, { dataTransfer })
+    expect(groupHeader.className).toContain("dsh-wg-drop")
+    fireEvent.drop(targetRow, { dataTransfer })
+    await waitFor(() => {
+      expect(actions.assignSession).toHaveBeenCalledWith("w1", "s2", "g1")
+    })
+
+    const sectionTransfer = dragData()
+    fireEvent.dragStart(source, { dataTransfer: sectionTransfer })
+    fireEvent.dragOver(section, { dataTransfer: sectionTransfer })
+    fireEvent.drop(section, { dataTransfer: sectionTransfer })
+    await waitFor(() => {
+      expect(actions.assignSession).toHaveBeenCalledTimes(2)
+    })
+    expect(actions.assignSession).toHaveBeenLastCalledWith("w1", "s2", "g1")
+
+    const ungroupedSection = mustQuery<HTMLElement>(container, '.dsh-wg-section[data-section-key="u:w1"]')
+    const ungroupedTransfer = dragData()
+    fireEvent.dragStart(mustQuery<HTMLElement>(container, '[data-session-id="s1"]'), { dataTransfer: ungroupedTransfer })
+    fireEvent.dragOver(ungroupedSection, { dataTransfer: ungroupedTransfer })
+    expect(mustQuery<HTMLElement>(ungroupedSection, ".dsh-wg-ungroupedrow").className).toContain("dsh-wg-drop")
+    fireEvent.drop(ungroupedSection, { dataTransfer: ungroupedTransfer })
+    await waitFor(() => {
+      expect(actions.assignSession).toHaveBeenLastCalledWith("w1", "s1", null)
+    })
+    expect(actions.openSession).not.toHaveBeenCalled()
+  })
+
   it("ignores drops from another workspace and malformed drag payloads", async () => {
     const actions = createActions()
     const { container } = renderBrowser({

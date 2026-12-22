@@ -205,7 +205,9 @@ export function WorkspaceGroupsBrowser(props: BrowserProps): ReactElement {
       event.dataTransfer.dropEffect = "move"
       setDropTarget(section.key)
     },
-    onDragLeave: (): void => {
+    onDragLeave: (event: DragEvent<HTMLDivElement>): void => {
+      const next = event.relatedTarget
+      if (next instanceof Node && event.currentTarget.contains(next)) return
       setDropTarget(current => current === section.key ? null : current)
     },
     onDrop: (event: DragEvent<HTMLDivElement>): void => {
@@ -257,7 +259,7 @@ export function WorkspaceGroupsBrowser(props: BrowserProps): ReactElement {
       const pendingRename = ui.pendingRenameGroup
       const renaming = pendingRename !== null && pendingRename.workspaceId === workspaceId && pendingRename.groupId === groupId
       return (
-        <div className="dsh-wg-section" key={section.key} data-group-id={groupId}>
+        <div className="dsh-wg-section" key={section.key} data-group-id={groupId} {...dragHandlers(section, groupId)}>
           <GroupHeader
             section={section}
             t={t}
@@ -266,7 +268,6 @@ export function WorkspaceGroupsBrowser(props: BrowserProps): ReactElement {
             onMenu={(point) => { actions.openGroupMenu(workspaceId, groupId, section.name, point) }}
             onNewSession={() => { void actions.createSessionInGroup(workspaceId, groupId) }}
             onContextMenu={(point) => { actions.openGroupMenu(workspaceId, groupId, section.name, point) }}
-            {...dragHandlers(section, groupId)}
           />
           {renaming ? (
             <InlineInput
@@ -288,14 +289,13 @@ export function WorkspaceGroupsBrowser(props: BrowserProps): ReactElement {
       )
     }
     const renderUngrouped = (section: SectionNode): ReactElement => (
-      <div className="dsh-wg-section" key={section.key} data-section-key={section.key}>
+      <div className="dsh-wg-section" key={section.key} data-section-key={section.key} {...dragHandlers(section, null)}>
         <GroupHeader
           section={section}
           t={t}
           dropActive={dropTarget === section.key}
           onToggle={() => { actions.toggleUngroupedCollapsed(section.key) }}
           onNewSession={() => { actions.startSession(workspaceId) }}
-          {...dragHandlers(section, null)}
         />
         {section.collapsed ? null : renderSessionRows(section)}
         {section.collapsed ? null : <OverflowButton section={section} t={t} onSetWatermark={actions.setWatermark} />}

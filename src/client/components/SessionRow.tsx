@@ -12,6 +12,7 @@ export interface SessionRowProps {
   readonly now: number
   readonly t: Translate
   readonly dragging: boolean
+  readonly dropPosition?: "before" | "after" | null
   readonly onOpen: (node: SessionNode) => void
   readonly onArchive: (node: SessionNode) => void
   readonly onUnarchive: (node: SessionNode) => void
@@ -24,7 +25,7 @@ export interface SessionRowProps {
 
 
 /** Session row: status dot, title, pin marker, relative time, pin toggle, archive toggle and menu button. */
-export function SessionRow({ node, now, t, dragging, onOpen, onArchive, onUnarchive, onPin, onUnpin, onMenu, onDragStart, onDragEnd }: SessionRowProps): ReactElement {
+export function SessionRow({ node, now, t, dragging, dropPosition = null, onOpen, onArchive, onUnarchive, onPin, onUnpin, onMenu, onDragStart, onDragEnd }: SessionRowProps): ReactElement {
   const title = node.blank ? t("newSession") : (node.title !== "" ? node.title : t("untitled"))
   const tone = statusTone(node)
   const label = statusLabel(node, t)
@@ -35,6 +36,7 @@ export function SessionRow({ node, now, t, dragging, onOpen, onArchive, onUnarch
     node.archived ? "archived" : "",
     node.pinned ? "pinned" : "",
     dragging ? "dragging" : "",
+    dropPosition === null ? "" : `drop-${dropPosition}`,
   ].filter(Boolean).join(" ")
   return (
     <div

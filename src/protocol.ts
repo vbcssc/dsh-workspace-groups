@@ -6,6 +6,7 @@
 
 export const GROUP_STATE_PATH = "/api/workspace-groups/state"
 export const GROUP_COMMANDS_PATH = "/api/workspace-groups/commands"
+export const SESSION_RELEASE_PATH = "/api/workspace-groups/sessions/release"
 export const GROUP_STATE_VERSION = 1 as const
 export const GROUP_NAME_MAX_LENGTH = 80
 
@@ -15,10 +16,14 @@ export interface GroupRecord {
   readonly name: string
   /** Sessions assigned to this group; membership in one group is unique per workspace. */
   readonly sessionIds: readonly string[]
+  /** Manual display order of this group's sessions; absent until a drop records one. */
+  readonly order?: readonly string[]
 }
 
 export interface WorkspaceGroupsState {
   readonly groups: readonly GroupRecord[]
+  /** Manual display order of ungrouped sessions; absent until a drop records one. */
+  readonly ungroupedOrder?: readonly string[]
 }
 
 /** The complete persisted document. */
@@ -35,6 +40,13 @@ export type GroupCommand =
   | { readonly type: "group.delete"; readonly workspaceId: string; readonly groupId: string }
   | { readonly type: "group.move"; readonly workspaceId: string; readonly groupId: string; readonly toIndex: number }
   | { readonly type: "session.assign"; readonly workspaceId: string; readonly sessionId: string; readonly groupId: string | null }
+  | {
+    readonly type: "session.place"
+    readonly workspaceId: string
+    readonly sessionId: string
+    readonly groupId: string | null
+    readonly order: readonly string[]
+  }
   | { readonly type: "session.remove"; readonly sessionId: string }
 
 export type GroupErrorCode = "invalid" | "unknown_workspace" | "unknown_group"
@@ -58,6 +70,31 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value.length > 0
+}
+
+function parseOrderIds(raw: unknown, allowed?: ReadonlySet<string>): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const seen = new Set<string>()
+  const ids: string[] = []
+  for (const value of raw) {
+    if (!isNonEmptyString(value) || seen.has(value)) continue
+    if (allowed !== undefined && !allowed.has(value)) continue
+    seen.add(value)
+    ids.push(value)
+  }
+  return ids
+}
+
+function dedupeOrder(order: readonly string[] | undefined): string[] | undefined {
+  if (order === undefined) return undefined
+  const seen = new Set<string>()
+  const ids: string[] = []
+  for (const id of order) {
+    if (seen.has(id)) continue
+    seen.add(id)
+    ids.push(id)
+  }
+  return ids
 }
 
 /**
@@ -110,9 +147,11 @@ export function parseState(raw: unknown): GroupState | null {
         seenSessions.add(sessionId)
         sessionIds.push(sessionId)
       }
-      groups.push({ id, name: trimmed, sessionIds })
+      const order = parseOrderIds(groupRaw["order"], new Set(sessionIds))
+      groups.push({ id, name: trimmed, sessionIds, ...(order === undefined ? {} : { order }) })
     }
-    workspaces[workspaceId] = { groups }
+    const ungroupedOrder = parseOrderIds(workspaceRaw["ungroupedOrder"])
+    workspaces[workspaceId] = { groups, ...(ungroupedOrder === undefined ? {} : { ungroupedOrder }) }
   }
   return { version: GROUP_STATE_VERSION, revision, workspaces }
 }
@@ -167,6 +206,22 @@ export function parseCommand(raw: unknown): GroupCommand {
       }
       return { type, workspaceId, sessionId, groupId: groupIdRaw }
     }
+    case "session.place": {
+      const workspaceId = requireField(raw, "workspaceId")
+      const sessionId = requireField(raw, "sessionId")
+      const groupIdRaw = raw["groupId"]
+      if (groupIdRaw !== null && !isNonEmptyString(groupIdRaw)) {
+        throw new GroupError("invalid", "command.groupId must be null or a non-empty string")
+      }
+      const orderRaw = raw["order"]
+      if (!Array.isArray(orderRaw)) throw new GroupError("invalid", "command.order must be an array of strings")
+      const order: string[] = []
+      for (const entry of orderRaw) {
+        if (!isNonEmptyString(entry)) throw new GroupError("invalid", "command.order must contain non-empty strings")
+        order.push(entry)
+      }
+      return { type, workspaceId, sessionId, groupId: groupIdRaw, order }
+    }
     case "session.remove": {
       const sessionId = requireField(raw, "sessionId")
       return { type, sessionId }
@@ -212,6 +267,7 @@ export function reduce(state: GroupState, command: GroupCommand, newGroupId: () 
       const name = normalizeGroupName(command.name)
       const workspace = workspaces[command.workspaceId] ?? { groups: [] }
       workspaces[command.workspaceId] = {
+        ...workspace,
         groups: [...workspace.groups, { id: newGroupId(), name, sessionIds: [] }],
       }
       break
@@ -221,7 +277,7 @@ export function reduce(state: GroupState, command: GroupCommand, newGroupId: () 
       const workspace = workspaceOf(command.workspaceId)
       const index = indexOfGroup(workspace.groups, command.groupId)
       const groups = workspace.groups.map((group, i) => (i === index ? { ...group, name } : group))
-      workspaces[command.workspaceId] = { groups }
+      workspaces[command.workspaceId] = { ...workspace, groups }
       break
     }
     case "group.delete": {
@@ -229,7 +285,7 @@ export function reduce(state: GroupState, command: GroupCommand, newGroupId: () 
       const index = indexOfGroup(workspace.groups, command.groupId)
       const groups = workspace.groups.filter((_, i) => i !== index)
       if (groups.length === 0) delete workspaces[command.workspaceId]
-      else workspaces[command.workspaceId] = { groups }
+      else workspaces[command.workspaceId] = { ...workspace, groups }
       break
     }
     case "group.move": {
@@ -241,33 +297,89 @@ export function reduce(state: GroupState, command: GroupCommand, newGroupId: () 
       const rest = workspace.groups.filter((_, i) => i !== index)
       const to = Math.min(Math.max(command.toIndex, 0), rest.length)
       rest.splice(to, 0, moved)
-      workspaces[command.workspaceId] = { groups: rest }
+      workspaces[command.workspaceId] = { ...workspace, groups: rest }
       break
     }
     case "session.assign": {
       const workspace = workspaceOf(command.workspaceId)
       if (command.groupId !== null) indexOfGroup(workspace.groups, command.groupId)
-      const groups = workspace.groups.map(group => ({
-        ...group,
-        sessionIds: group.sessionIds.filter(id => id !== command.sessionId),
-      }))
+      const groups = workspace.groups.map(group => {
+        const sessionIds = group.sessionIds.filter(id => id !== command.sessionId)
+        const order = group.order?.filter(id => id !== command.sessionId)
+        return { ...group, sessionIds, ...(order === undefined ? {} : { order }) }
+      })
       if (command.groupId !== null) {
         const target = groups.find(group => group.id === command.groupId)
         if (target === undefined) throw new GroupError("unknown_group", `unknown group: ${command.groupId}`)
         target.sessionIds = [...target.sessionIds, command.sessionId]
+        if (target.order !== undefined) target.order = [...target.order, command.sessionId]
       }
-      workspaces[command.workspaceId] = { groups }
+      const ungroupedOrder = workspace.ungroupedOrder?.filter(id => id !== command.sessionId)
+      workspaces[command.workspaceId] = {
+        ...workspace,
+        groups,
+        ...(ungroupedOrder === undefined
+          ? {}
+          : { ungroupedOrder: command.groupId === null ? [...ungroupedOrder, command.sessionId] : ungroupedOrder }),
+      }
+      break
+    }
+    case "session.place": {
+      const workspace = workspaceOf(command.workspaceId)
+      if (command.groupId !== null) indexOfGroup(workspace.groups, command.groupId)
+      const deduped = dedupeOrder(command.order) ?? []
+      const requested = deduped.includes(command.sessionId) ? deduped : [...deduped, command.sessionId]
+      const groups = workspace.groups.map(group => {
+        const sessionIds = group.sessionIds.includes(command.sessionId)
+          ? group.sessionIds.filter(id => id !== command.sessionId)
+          : group.sessionIds
+        if (command.groupId === group.id) {
+          const nextSessionIds = [...sessionIds, command.sessionId]
+          const members = new Set(nextSessionIds)
+          const accepted = requested.filter(id => members.has(id))
+          const order = [...accepted, ...nextSessionIds.filter(id => !accepted.includes(id))]
+          return { ...group, sessionIds: nextSessionIds, order }
+        }
+        const order = group.order?.filter(id => id !== command.sessionId)
+        return {
+          ...group,
+          sessionIds,
+          ...(order === undefined ? {} : { order }),
+        }
+      })
+      const ungroupedOrder = command.groupId === null
+        ? requested
+        : workspace.ungroupedOrder?.filter(id => id !== command.sessionId)
+      workspaces[command.workspaceId] = {
+        ...workspace,
+        groups,
+        ...(ungroupedOrder === undefined ? {} : { ungroupedOrder }),
+      }
       break
     }
     case "session.remove": {
       for (const [workspaceId, workspace] of Object.entries(workspaces)) {
         let changed = false
         const groups = workspace.groups.map(group => {
-          if (!group.sessionIds.includes(command.sessionId)) return group
+          const hasSession = group.sessionIds.includes(command.sessionId)
+          const hasOrder = group.order?.includes(command.sessionId) === true
+          if (!hasSession && !hasOrder) return group
           changed = true
-          return { ...group, sessionIds: group.sessionIds.filter(id => id !== command.sessionId) }
+          const order = group.order?.filter(id => id !== command.sessionId)
+          return {
+            ...group,
+            sessionIds: hasSession ? group.sessionIds.filter(id => id !== command.sessionId) : group.sessionIds,
+            ...(order === undefined ? {} : { order }),
+          }
         })
-        if (changed) workspaces[workspaceId] = { groups }
+        const ungroupedOrder = workspace.ungroupedOrder?.filter(id => id !== command.sessionId)
+        if (ungroupedOrder !== undefined && ungroupedOrder.length !== workspace.ungroupedOrder?.length) changed = true
+        if (!changed) continue
+        workspaces[workspaceId] = {
+          ...workspace,
+          groups,
+          ...(ungroupedOrder === undefined ? {} : { ungroupedOrder }),
+        }
       }
       break
     }

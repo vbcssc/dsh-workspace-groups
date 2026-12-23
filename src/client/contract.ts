@@ -138,6 +138,7 @@ export interface BrowserActions {
   deleteGroup(workspaceId: string, groupId: string): Promise<boolean>
   moveGroup(workspaceId: string, groupId: string, toIndex: number): Promise<boolean>
   assignSession(workspaceId: string, sessionId: string, groupId: string | null): Promise<boolean>
+  placeSession(workspaceId: string, sessionId: string, groupId: string | null, order: readonly string[]): Promise<boolean>
   retry(): void
   openSession(sessionId: string, archived: boolean): void
   startSession(workspaceId: string): void

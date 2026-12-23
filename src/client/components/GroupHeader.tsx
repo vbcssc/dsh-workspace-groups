@@ -1,9 +1,16 @@
 /** Header row shared by group, ungrouped and stray sections, including drop targets. */
 import type { DragEvent, ReactElement } from "react"
 import type { Point } from "../contract.ts"
-import type { SectionNode } from "../tree.ts"
+import type { SectionNode, SectionStatusTone } from "../tree.ts"
 import type { Translate } from "../time.ts"
 import { IconChevronRight, IconLayers, IconMore, IconPlus } from "../icons.tsx"
+import { StatusIcon } from "./StatusIcon.tsx"
+
+const SECTION_STATUS_KEYS: Record<SectionStatusTone, string> = {
+  running: "status.groupRunning",
+  failed: "status.groupFailed",
+  completed: "status.groupCompleted",
+}
 
 export interface GroupHeaderProps {
   readonly section: SectionNode
@@ -51,6 +58,9 @@ export function GroupHeader(props: GroupHeaderProps): ReactElement {
     >
       <span className={`dsh-wg-chevron${section.collapsed ? "" : " open"}`}><IconChevronRight /></span>
       {isGroup ? null : <span className="dsh-wg-leading"><IconLayers /></span>}
+      {section.status === undefined
+        ? null
+        : <StatusIcon tone={section.status} label={t(SECTION_STATUS_KEYS[section.status])} />}
       <span className="dsh-wg-title">{title}</span>
       <span className="dsh-wg-count">{section.sessionCount}</span>
       {hasActions ? (

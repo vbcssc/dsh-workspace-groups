@@ -325,6 +325,98 @@ describe("client apply", () => {
     fake.disposeAll()
   })
 
+  it("releases an attached idle session, retries deletion, then cleans grouping and refreshes", async () => {
+    const deleteState: GroupState = {
+      version: 1,
+      revision: 3,
+      workspaces: { w1: { groups: [{ id: "g1", name: "Work", sessionIds: ["s1"] }] } },
+    }
+    const calls: Array<{ readonly url: string; readonly method: string; readonly body: unknown }> = []
+    const headers = { "content-type": "application/json" }
+    let deletions = 0
+    const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET"
+      const body: unknown = method === "POST" && typeof init?.body === "string" ? JSON.parse(init.body) : undefined
+      calls.push({ url: input, method, body })
+      if (input.includes("/api/dsh-session-archive/delete")) {
+        deletions += 1
+        const result = deletions === 1
+          ? { id: "s1", status: "skipped", reason: "attached", detail: "held open" }
+          : { id: "s1", status: "ok" }
+        return new Response(JSON.stringify({ results: [result], freedBytes: deletions === 1 ? 0 : 9 }), { status: 200, headers })
+      }
+      if (input.includes("/api/workspace-groups/sessions/release")) {
+        return new Response(JSON.stringify({ status: "released" }), { status: 200, headers })
+      }
+      return new Response(JSON.stringify({ state: deleteState }), { status: 200, headers })
+    })
+    vi.stubGlobal("fetch", fetchMock)
+    const fake = createFakeContext()
+    fake.workspaceList.set(workspaceSnapshot([workspaceFixture("w1", "Alpha", ["s1"], "/repo/alpha")]))
+    fake.sessionsList.set(sessionList(
+      sessionFixture("s1", "One", 1000),
+      sessionFixture("s2", "Two", 900, { retainedBy: { mainView: 1 } }),
+    ))
+    apply(fake.ctx)
+    await flush()
+    const face = faceOf(fake)
+    face.actions.requestDeleteSession("s1", "One")
+    await face.actions.confirmDeleteSession()
+    expect(face.hooks.ui.getSnapshot().pendingDeleteSession).toBeNull()
+    expect(face.hooks.ui.getSnapshot().actionError).toBeNull()
+    const postUrls = calls.filter(call => call.method === "POST").map(call => {
+      if (call.url.includes("/api/dsh-session-archive/delete")) return "delete"
+      if (call.url.includes("/api/workspace-groups/sessions/release")) return "release"
+      if (call.url.includes("/api/workspace-groups/commands")) return "command"
+      return call.url
+    })
+    expect(postUrls).toEqual(["delete", "release", "delete", "command"])
+    const release = calls.find(call => call.url.includes("/api/workspace-groups/sessions/release"))
+    expect(release?.body).toEqual({ sessionId: "s1", currentSessionId: "s2" })
+    const cleanup = calls.find(call => call.url.includes("/api/workspace-groups/commands"))
+    expect(cleanup?.body).toEqual({ command: { type: "session.remove", sessionId: "s1" } })
+    expect(fake.spies.refreshSessions).toHaveBeenCalledTimes(1)
+    fake.disposeAll()
+  })
+
+  it("shows localized notices for release refusals and failures", async () => {
+    const headers = { "content-type": "application/json" }
+    let reply: () => Response = () => new Response(JSON.stringify({ status: "refused", reason: "running" }), { status: 200, headers })
+    const fetchMock = vi.fn(async (input: string) => {
+      if (input.includes("/api/dsh-session-archive/delete")) {
+        return new Response(JSON.stringify({ results: [{ id: "s1", status: "skipped", reason: "attached" }], freedBytes: 0 }), { status: 200, headers })
+      }
+      if (input.includes("/api/workspace-groups/sessions/release")) return reply()
+      return new Response(JSON.stringify({ state }), { status: 200, headers })
+    })
+    vi.stubGlobal("fetch", fetchMock)
+    const fake = createFakeContext()
+    fake.sessionsList.set(sessionList(
+      sessionFixture("s1", "One", 1000),
+      sessionFixture("s2", "Two", 900, { retainedBy: { mainView: 1 } }),
+    ))
+    apply(fake.ctx)
+    await flush()
+    const face = faceOf(fake)
+    const t = translate()
+    const cases: Array<{ readonly reply: () => Response; readonly message: string }> = [
+      { reply: () => new Response(JSON.stringify({ status: "refused", reason: "running" }), { status: 200, headers }), message: t("deleteSessionBlocked.running") },
+      { reply: () => new Response(JSON.stringify({ status: "refused", reason: "settling" }), { status: 200, headers }), message: t("deleteSessionBlocked.settling") },
+      { reply: () => new Response(JSON.stringify({ status: "refused", reason: "in-use" }), { status: 200, headers }), message: t("deleteSessionBlocked.inUse") },
+      { reply: () => new Response(JSON.stringify({ status: "refused", reason: "release-unavailable", detail: "missing" }), { status: 200, headers }), message: t("deleteSessionBlocked.releaseUnavailable") },
+      { reply: () => new Response(JSON.stringify({ status: "refused", reason: "release-failed", detail: "writer busy" }), { status: 200, headers }), message: t("deleteSessionBlocked.releaseFailed", { detail: "writer busy" }) },
+      { reply: () => new Response(JSON.stringify({ error: "internal error" }), { status: 500, headers }), message: t("deleteSessionBlocked.releaseFailed", { detail: "internal error" }) },
+    ]
+    for (const entry of cases) {
+      reply = entry.reply
+      face.actions.requestDeleteSession("s1", "One")
+      await face.actions.confirmDeleteSession()
+      expect(face.hooks.ui.getSnapshot().actionError).toBe(entry.message)
+    }
+    expect(fake.spies.refreshSessions).not.toHaveBeenCalled()
+    fake.disposeAll()
+  })
+
   it("reports blocked, unavailable and failed deletions with localized messages", async () => {
     type Mode = "attached" | "unavailable" | "failed"
     let mode: Mode = "attached"
@@ -337,16 +429,23 @@ describe("client apply", () => {
         if (mode === "unavailable") return new Response("missing", { status: 404 })
         return new Response(JSON.stringify({ ok: false, error: "delete exploded" }), { status: 500, headers })
       }
+      if (input.includes("/api/workspace-groups/sessions/release")) {
+        return new Response("missing", { status: 404 })
+      }
       return new Response(JSON.stringify({ state }), { status: 200, headers })
     })
     vi.stubGlobal("fetch", fetchMock)
     const fake = createFakeContext()
+    fake.sessionsList.set(sessionList(
+      sessionFixture("s1", "One", 1000),
+      sessionFixture("s2", "Two", 900, { retainedBy: { mainView: 1 } }),
+    ))
     apply(fake.ctx)
     await flush()
     const face = faceOf(fake)
     face.actions.requestDeleteSession("s1", "One")
     await face.actions.confirmDeleteSession()
-    expect(face.hooks.ui.getSnapshot().actionError).toBe(translate()("deleteSessionBlocked.attached"))
+    expect(face.hooks.ui.getSnapshot().actionError).toBe(translate()("deleteSessionBlocked.releaseUnavailable"))
     expect(fake.spies.refreshSessions).not.toHaveBeenCalled()
     mode = "unavailable"
     face.actions.requestDeleteSession("s1", "One")

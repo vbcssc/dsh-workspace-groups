@@ -125,6 +125,7 @@ export function createActions(): BrowserActions {
     deleteGroup: vi.fn(async () => false),
     moveGroup: vi.fn(async () => false),
     assignSession: vi.fn(async () => false),
+    placeSession: vi.fn(async () => false),
     retry: vi.fn(),
     openSession: vi.fn(),
     startSession: vi.fn(),

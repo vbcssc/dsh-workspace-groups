@@ -7,7 +7,7 @@ import { STRAY_SECTION_KEY, ungroupedSectionKey } from "./tree.ts"
 import { STYLE_ID, STYLES } from "./styles.ts"
 import { registerMenus } from "./menus.ts"
 import { SessionSearchError } from "./search.ts"
-import { currentMainSessionId, requestSessionDelete, SessionDeleteUnavailableError } from "./session-delete.ts"
+import { currentMainSessionId, deleteSessionWithRelease, SessionDeleteUnavailableError } from "./session-delete.ts"
 import type { Translate } from "./time.ts"
 import { WorkspaceGroupsBrowser } from "./components/Browser.tsx"
 import type { BrowserActions, ClientContext } from "./contract.ts"
@@ -37,6 +37,10 @@ function deleteBlockedMessage(outcome: { readonly reason: string; readonly detai
     case "busy": return t("deleteSessionBlocked.busy")
     case "unreadable": return t("deleteSessionBlocked.unreadable")
     case "not-found": return t("deleteSessionBlocked.notFound")
+    case "settling": return t("deleteSessionBlocked.settling")
+    case "in-use": return t("deleteSessionBlocked.inUse")
+    case "release-unavailable": return t("deleteSessionBlocked.releaseUnavailable")
+    case "release-failed": return t("deleteSessionBlocked.releaseFailed", { detail: outcome.detail !== undefined && outcome.detail !== "" ? outcome.detail : outcome.reason })
     default: return t("deleteSessionFailed", { detail: outcome.detail !== undefined && outcome.detail !== "" ? outcome.detail : outcome.reason })
   }
 }
@@ -68,6 +72,7 @@ export function apply(ctx: ClientContext): void {
     deleteGroup: (workspaceId, groupId) => controller.deleteGroup(workspaceId, groupId),
     moveGroup: (workspaceId, groupId, toIndex) => controller.moveGroup(workspaceId, groupId, toIndex),
     assignSession: (workspaceId, sessionId, groupId) => controller.assignSession(workspaceId, sessionId, groupId),
+    placeSession: (workspaceId, sessionId, groupId, order) => controller.placeSession(workspaceId, sessionId, groupId, order),
     retry: () => {
       clearActionError()
       if (controller.getSnapshot().status === "ready") void controller.refresh()
@@ -241,7 +246,7 @@ export function apply(ctx: ClientContext): void {
       uiStore.update(state => state.pendingDeleteSession === null ? state : { ...state, pendingDeleteSession: null })
       const sessionList = ctx.sessions.list?.getSnapshot()
       try {
-        const outcome = await requestSessionDelete(pending.sessionId, {
+        const outcome = await deleteSessionWithRelease(pending.sessionId, {
           currentSessionId: currentMainSessionId(sessionList),
         })
         if (outcome.status === "blocked") {

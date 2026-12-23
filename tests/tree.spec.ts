@@ -534,6 +534,211 @@ describe("deriveSearchResults", () => {
   })
 })
 
+describe("saved manual order", () => {
+  const summaries = [
+    sum("s1", { updatedAt: 1 }),
+    sum("s2", { updatedAt: 3 }),
+    sum("s3", { updatedAt: 2 }),
+  ]
+  const workspaces = [wsLike("w1", ["s1", "s2", "s3"])]
+
+  it("uses stored group order after pinned rows and before recency", () => {
+    const groups: GroupState = {
+      version: 1, revision: 1,
+      workspaces: { w1: { groups: [{ id: "g1", name: "A", sessionIds: ["s1", "s2", "s3"], order: ["s1", "s3", "s2"] }] } },
+    }
+    const tree = deriveTree(inputOf({ summaries, workspaces, groups, pinned: ["s2"] }))
+    expect(tree.workspaces[0]!.sections[0]!.memberIds).toEqual(["s2", "s1", "s3"])
+  })
+
+  it("uses ungroupedOrder and appends members missing from the saved order by recency", () => {
+    const groups: GroupState = {
+      version: 1, revision: 1,
+      workspaces: { w1: { groups: [], ungroupedOrder: ["s1"] } },
+    }
+    const tree = deriveTree(inputOf({ summaries, workspaces, groups }))
+    expect(tree.workspaces[0]!.ungrouped!.memberIds).toEqual(["s1", "s2", "s3"])
+  })
+
+  it("keeps memberIds independent of the watermark and collapse", () => {
+    const many = Array.from({ length: 7 }, (_value, index) => sum(`m${index + 1}`, { updatedAt: index }))
+    const groups: GroupState = {
+      version: 1, revision: 1,
+      workspaces: {
+        w1: { groups: [{ id: "g1", name: "A", sessionIds: many.map(item => item.id), order: ["m7", "m1"] }] },
+      },
+    }
+    const tree = deriveTree(inputOf({
+      summaries: many,
+      workspaces: [wsLike("w1", many.map(item => item.id))],
+      groups,
+      view: viewOf({ groupCollapsed: { g1: true } }),
+    }))
+    const section = tree.workspaces[0]!.sections[0]!
+    expect(section.sessions).toEqual([])
+    expect(section.memberIds.slice(0, 2)).toEqual(["m7", "m1"])
+    expect(section.memberIds).toHaveLength(7)
+  })
+})
+
+describe("section status aggregation", () => {
+  const summaries = [sum("s1"), sum("s2"), sum("s3")]
+  const workspaces = [wsLike("w1", ["s1", "s2", "s3"])]
+  const groups = groupsOf({ w1: [{ id: "g1", name: "Work", sessionIds: ["s1", "s2"] }] })
+
+  it("prefers running over failed and completed, and failed over completed", () => {
+    const running = deriveTree(inputOf({
+      summaries, workspaces, groups,
+      statuses: statusMap([
+        ["s1", { completionFailed: true, completionUnread: true }],
+        ["s2", { running: true }],
+      ]),
+    }))
+    expect(running.workspaces[0]!.sections[0]!.status).toBe("running")
+
+    const failed = deriveTree(inputOf({
+      summaries, workspaces, groups,
+      statuses: statusMap([
+        ["s1", { completionUnread: true }],
+        ["s2", { completionFailed: true }],
+      ]),
+    }))
+    expect(failed.workspaces[0]!.sections[0]!.status).toBe("failed")
+  })
+
+  it("reports completed, leaves idle sections undefined, and ignores collapse and the watermark", () => {
+    const completed = deriveTree(inputOf({
+      summaries, workspaces, groups,
+      statuses: statusMap([["s2", { completionUnread: true }]]),
+    }))
+    expect(completed.workspaces[0]!.sections[0]!.status).toBe("completed")
+    expect(completed.workspaces[0]!.ungrouped!.status).toBeUndefined()
+
+    const collapsed = deriveTree(inputOf({
+      summaries, workspaces, groups,
+      statuses: statusMap([["s1", { running: true }]]),
+      view: viewOf({ groupCollapsed: { g1: true } }),
+    }))
+    expect(collapsed.workspaces[0]!.sections[0]!.sessions).toEqual([])
+    expect(collapsed.workspaces[0]!.sections[0]!.status).toBe("running")
+
+    const many = Array.from({ length: 7 }, (_value, index) => sum(`m${index + 1}`))
+    const trimmed = deriveTree(inputOf({
+      summaries: many,
+      workspaces: [wsLike("w1", many.map(item => item.id))],
+      groups: groupsOf({ w1: [{ id: "g1", name: "Work", sessionIds: many.map(item => item.id) }] }),
+      statuses: statusMap([["m7", { completionFailed: true }]]),
+    }))
+    const section = trimmed.workspaces[0]!.sections[0]!
+    expect(section.sessions.some(node => node.id === "m7")).toBe(false)
+    expect(section.status).toBe("failed")
+  })
+})
+
+describe("workspace status aggregation", () => {
+  const summaries = [sum("s1"), sum("s2"), sum("s3"), sum("s4")]
+  const workspaces = [wsLike("w1", ["s1", "s2", "s3"]), wsLike("w2", ["s4"])]
+  const groups = groupsOf({ w1: [{ id: "g1", name: "Work", sessionIds: ["s1", "s2"] }] })
+  const workspaceStatus = (tree: ReturnType<typeof deriveTree>, id: string) =>
+    tree.workspaces.find(workspace => workspace.workspaceId === id)?.status
+
+  it("aggregates groups and ungrouped sessions even when the workspace is fully collapsed", () => {
+    const tree = deriveTree(inputOf({
+      summaries, workspaces, groups,
+      statuses: statusMap([
+        ["s1", { completionFailed: true }],
+        ["s2", { completionUnread: true }],
+        ["s3", { running: true }],
+      ]),
+      view: viewOf({
+        workspaceExpanded: { w1: false },
+        groupCollapsed: { g1: true },
+        ungroupedCollapsed: { [ungroupedSectionKey("w1")]: true },
+      }),
+    }))
+    const collapsed = tree.workspaces.find(workspace => workspace.workspaceId === "w1")!
+    expect(collapsed.expanded).toBe(false)
+    expect(collapsed.sections).toEqual([])
+    expect(collapsed.ungrouped).toBeNull()
+    expect(collapsed.sessionCount).toBe(3)
+    expect(collapsed.status).toBe("running")
+    expect(tree.workspaces.find(workspace => workspace.workspaceId === "w2")!.status).toBeUndefined()
+  })
+
+  it("prefers running over failed over completed across sections and keeps workspaces independent", () => {
+    const failedAndCompleted = deriveTree(inputOf({
+      summaries, workspaces, groups,
+      statuses: statusMap([
+        ["s1", { completionUnread: true }],
+        ["s2", { completionFailed: true, completionUnread: true }],
+        ["s4", { completionUnread: true }],
+      ]),
+      view: viewOf({ workspaceExpanded: { w1: false } }),
+    }))
+    expect(workspaceStatus(failedAndCompleted, "w1")).toBe("failed")
+    expect(failedAndCompleted.workspaces[0]!.sections[0]?.status).toBeUndefined()
+    expect(workspaceStatus(failedAndCompleted, "w2")).toBe("completed")
+
+    const runningBeatsFailed = deriveTree(inputOf({
+      summaries, workspaces, groups,
+      statuses: statusMap([
+        ["s1", { completionFailed: true }],
+        ["s3", { running: true }],
+      ]),
+      view: viewOf({ workspaceExpanded: { w1: false } }),
+    }))
+    expect(workspaceStatus(runningBeatsFailed, "w1")).toBe("running")
+  })
+
+  it("reports completed for unread results, ignores idle rows, and counts members hidden by the watermark", () => {
+    const completed = deriveTree(inputOf({
+      summaries, workspaces, groups,
+      statuses: statusMap([["s3", { completionUnread: true }]]),
+    }))
+    expect(workspaceStatus(completed, "w1")).toBe("completed")
+    expect(workspaceStatus(completed, "w2")).toBeUndefined()
+
+    const many = Array.from({ length: 7 }, (_value, index) => sum(`m${index + 1}`))
+    const trimmed = deriveTree(inputOf({
+      summaries: many,
+      workspaces: [wsLike("w1", many.map(item => item.id))],
+      groups: groupsOf({ w1: [{ id: "g1", name: "Work", sessionIds: many.map(item => item.id) }] }),
+      statuses: statusMap([["m7", { completionFailed: true }]]),
+    }))
+    const workspace = trimmed.workspaces[0]!
+    expect(workspace.sections[0]!.sessions.some(node => node.id === "m7")).toBe(false)
+    expect(workspace.status).toBe("failed")
+  })
+
+  it("aggregates only sessions visible under the current archive filter", () => {
+    const hidden = deriveTree(inputOf({
+      summaries, workspaces, groups,
+      statuses: statusMap([["s1", { running: true }], ["s4", { completionUnread: true }]]),
+      archived: ["s1", "s4"],
+    }))
+    expect(workspaceStatus(hidden, "w1")).toBeUndefined()
+    expect(workspaceStatus(hidden, "w2")).toBeUndefined()
+
+    const shown = deriveTree(inputOf({
+      summaries, workspaces, groups,
+      statuses: statusMap([["s1", { running: true }], ["s4", { completionUnread: true }]]),
+      archived: ["s1", "s4"],
+      view: viewOf({ archivedFilter: "show" }),
+    }))
+    expect(workspaceStatus(shown, "w1")).toBe("running")
+    expect(workspaceStatus(shown, "w2")).toBe("completed")
+
+    const onlyArchived = deriveTree(inputOf({
+      summaries, workspaces, groups,
+      statuses: statusMap([["s1", { completionUnread: true }], ["s4", { running: true }]]),
+      archived: ["s1", "s4"],
+      view: viewOf({ archivedFilter: "only" }),
+    }))
+    expect(workspaceStatus(onlyArchived, "w1")).toBe("completed")
+    expect(workspaceStatus(onlyArchived, "w2")).toBe("running")
+  })
+})
+
 describe("time helpers", () => {
   const t: Translate = (key, params) => params === undefined ? `<${key}>` : `<${key}:${String(params["n"] ?? params["t"])}>`
   it("buckets relative time", () => {

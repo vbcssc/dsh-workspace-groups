@@ -84,6 +84,12 @@ function dragData() {
   }
 }
 
+function fireDragAt(target: Element, type: "dragover" | "drop", dataTransfer: ReturnType<typeof dragData>, clientY: number): void {
+  const event = new Event(type, { bubbles: true, cancelable: true })
+  Object.assign(event, { dataTransfer, clientY })
+  fireEvent(target, event)
+}
+
 afterEach(() => {
   cleanup()
 })
@@ -190,6 +196,125 @@ describe("WorkspaceGroupsBrowser", () => {
     expect(STYLES).toContain(".dsh-wg-ind.completed {\n  color: var(--dsw-alias-state-success-primary);\n}")
     expect(STYLES).toContain(".dsh-wg-ind.failed {\n  color: var(--dsw-alias-state-error-primary);\n}")
     expect(STYLES).not.toContain(".dsh-wg-dot")
+  })
+
+  it("shows one aggregated status icon before each group name", () => {
+    const sessions = sessionList(
+      sessionFixture("s1", "First session", 1000),
+      sessionFixture("s2", "Second session", 2000),
+      sessionFixture("s3", "Third session", 3000),
+    )
+    const workspaceSet = workspaceSnapshot([workspaceFixture("w1", "Alpha", ["s1", "s2", "s3"])])
+    const runsState: GroupState = {
+      version: 1, revision: 1,
+      workspaces: { w1: { groups: [{ id: "g1", name: "Work", sessionIds: ["s1", "s2"] }] } },
+    }
+    const controller: GroupControllerSnapshot = { status: "ready", state: runsState, revision: 1, error: null }
+    const iconOf = (container: HTMLElement): HTMLElement | null =>
+      container.querySelector('.dsh-wg-section[data-group-id="g1"] .dsh-wg-grouprow .dsh-wg-ind')
+
+    const running = renderBrowser({
+      sessions, workspaceSet, controller,
+      statuses: new Map([["s1", { running: true }], ["s2", { completionUnread: true }]]),
+    })
+    const runningIcon = iconOf(running.container)
+    if (runningIcon === null) throw new Error("missing group running icon")
+    expect(runningIcon.className).toContain("running")
+    expect(runningIcon.getAttribute("title")).toBe(t("status.groupRunning"))
+    expect(runningIcon.querySelector("svg.dsh-wg-spinner")).not.toBeNull()
+    running.unmount()
+
+    const failed = renderBrowser({
+      sessions, workspaceSet, controller,
+      statuses: new Map([["s2", { completionFailed: true }]]),
+    })
+    const failedIcon = iconOf(failed.container)
+    if (failedIcon === null) throw new Error("missing group failed icon")
+    expect(failedIcon.className).toContain("failed")
+    expect(failedIcon.getAttribute("title")).toBe(t("status.groupFailed"))
+    failed.unmount()
+
+    const completed = renderBrowser({
+      sessions, workspaceSet, controller,
+      statuses: new Map([["s2", { completionUnread: true }]]),
+    })
+    const completedIcon = iconOf(completed.container)
+    if (completedIcon === null) throw new Error("missing group completed icon")
+    expect(completedIcon.className).toContain("completed")
+    expect(completedIcon.getAttribute("title")).toBe(t("status.groupCompleted"))
+    completed.unmount()
+
+    const collapsed = renderBrowser({
+      sessions, workspaceSet, controller,
+      statuses: new Map([["s2", { running: true }]]),
+      view: viewFixture({ groupCollapsed: { g1: true } }),
+    })
+    expect(iconOf(collapsed.container)?.className).toContain("running")
+    collapsed.unmount()
+
+    const ungrouped = renderBrowser({
+      sessions, workspaceSet, controller,
+      statuses: new Map([["s3", { running: true }]]),
+    })
+    const ungroupedIcon = mustQuery<HTMLElement>(ungrouped.container, ".dsh-wg-ungroupedrow .dsh-wg-ind")
+    expect(ungroupedIcon.className).toContain("running")
+    expect(ungroupedIcon.getAttribute("title")).toBe(t("status.groupRunning"))
+    ungrouped.unmount()
+
+    const idle = renderBrowser({ sessions, workspaceSet, controller })
+    expect(iconOf(idle.container)).toBeNull()
+    expect(idle.container.querySelector(".dsh-wg-ungroupedrow .dsh-wg-ind")).toBeNull()
+  })
+
+  it("shows one aggregated status icon on each workspace row even when every workspace is collapsed", () => {
+    const sessions = sessionList(
+      sessionFixture("run", "Running session", 1000),
+      sessionFixture("done2", "Another result", 1100),
+      sessionFixture("fail", "Failed session", 1200),
+      sessionFixture("done", "Completed session", 1300),
+      sessionFixture("idle", "Idle session", 1400),
+    )
+    const workspaceSet = workspaceSnapshot([
+      workspaceFixture("w-run", "Running project", ["run", "done2"]),
+      workspaceFixture("w-fail", "Failed project", ["fail"]),
+      workspaceFixture("w-done", "Done project", ["done"]),
+      workspaceFixture("w-idle", "Idle project", ["idle"]),
+    ])
+    const statuses = new Map<string, SessionStatusLike>([
+      ["run", { running: true }],
+      ["done2", { completionUnread: true }],
+      ["fail", { completionFailed: true, completionUnread: true }],
+      ["done", { completionUnread: true }],
+    ])
+    const controller: GroupControllerSnapshot = {
+      status: "ready", state: { version: 1, revision: 0, workspaces: {} }, revision: 0, error: null,
+    }
+    const view = viewFixture({
+      workspaceExpanded: { "w-run": false, "w-fail": false, "w-done": false, "w-idle": false },
+    })
+    const { container } = renderBrowser({ sessions, workspaceSet, statuses, controller, view })
+    expect(container.querySelectorAll(".dsh-wg-section")).toHaveLength(0)
+    expect(container.querySelectorAll(".dsh-wg-session")).toHaveLength(0)
+    const rowOf = (id: string): HTMLElement => mustQuery<HTMLElement>(container, `.dsh-wg-wsrow[data-workspace-id="${id}"]`)
+    const iconOf = (id: string): HTMLElement => mustQuery<HTMLElement>(rowOf(id), ".dsh-wg-ind")
+
+    const runningRow = rowOf("w-run")
+    const runningIcon = iconOf("w-run")
+    expect(runningRow.querySelectorAll(".dsh-wg-ind")).toHaveLength(1)
+    expect(runningIcon.className).toBe("dsh-wg-ind running")
+    expect(runningIcon.getAttribute("title")).toBe(t("status.workspaceRunning"))
+    expect(runningIcon.querySelector("svg.dsh-wg-spinner")).not.toBeNull()
+    const title = mustQuery<HTMLElement>(runningRow, ".dsh-wg-title")
+    expect(runningIcon.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(runningRow.querySelector(".dsh-wg-leading")).not.toBeNull()
+
+    const failedIcon = iconOf("w-fail")
+    expect(failedIcon.className).toBe("dsh-wg-ind failed")
+    expect(failedIcon.getAttribute("title")).toBe(t("status.workspaceFailed"))
+    const completedIcon = iconOf("w-done")
+    expect(completedIcon.className).toBe("dsh-wg-ind completed")
+    expect(completedIcon.getAttribute("title")).toBe(t("status.workspaceCompleted"))
+    expect(rowOf("w-idle").querySelector(".dsh-wg-ind")).toBeNull()
   })
 
   it("renders matching status glyphs in search results and hides idle ones", () => {
@@ -557,52 +682,63 @@ describe("WorkspaceGroupsBrowser", () => {
     expect(isSearchDisabledError("SESSION_QUERY_SEARCH_DISABLED")).toBe(true)
   })
 
-  it("drops sessions on group and ungrouped headers within their workspace", async () => {
+  it("drops sessions on group and ungrouped headers within their workspace, appending to the section order", async () => {
     const { container, actions } = renderBrowser()
-    const row = mustQuery<HTMLElement>(container, '[data-session-id="s1"]')
     const groupHeader = mustQuery<HTMLElement>(container, '.dsh-wg-section[data-group-id="g1"] .dsh-wg-grouprow')
     const ungroupedHeader = mustQuery<HTMLElement>(container, ".dsh-wg-ungroupedrow")
     const dataTransfer = dragData()
-    fireEvent.dragStart(row, { dataTransfer })
+    fireEvent.dragStart(mustQuery<HTMLElement>(container, '[data-session-id="s2"]'), { dataTransfer })
     fireEvent.dragOver(groupHeader, { dataTransfer })
     expect(groupHeader.className).toContain("dsh-wg-drop")
     fireEvent.drop(groupHeader, { dataTransfer })
     await waitFor(() => {
-      expect(actions.assignSession).toHaveBeenCalledWith("w1", "s1", "g1")
+      expect(actions.placeSession).toHaveBeenCalledWith("w1", "s2", "g1", ["s1", "s2"])
     })
     const ungroupedTransfer = dragData()
     fireEvent.dragStart(mustQuery<HTMLElement>(container, '[data-session-id="s1"]'), { dataTransfer: ungroupedTransfer })
     fireEvent.dragOver(ungroupedHeader, { dataTransfer: ungroupedTransfer })
     fireEvent.drop(ungroupedHeader, { dataTransfer: ungroupedTransfer })
     await waitFor(() => {
-      expect(actions.assignSession).toHaveBeenCalledWith("w1", "s1", null)
+      expect(actions.placeSession).toHaveBeenCalledWith("w1", "s1", null, ["s2", "s1"])
     })
   })
 
-  it("accepts drops anywhere inside an expanded group or ungrouped section", async () => {
+  it("places a session before or after a row and appends on section drops", async () => {
     const actions = createActions()
     const { container } = renderBrowser({ actions })
     const section = mustQuery<HTMLElement>(container, '.dsh-wg-section[data-group-id="g1"]')
     const groupHeader = mustQuery<HTMLElement>(section, ".dsh-wg-grouprow")
     const targetRow = mustQuery<HTMLElement>(section, '[data-session-id="s1"]')
+    targetRow.getBoundingClientRect = () => ({ top: 100, bottom: 132, height: 32, left: 0, right: 200, width: 200, x: 0, y: 100, toJSON: () => ({}) })
     const source = mustQuery<HTMLElement>(container, '[data-session-id="s2"]')
-    const dataTransfer = dragData()
-    fireEvent.dragStart(source, { dataTransfer })
-    fireEvent.dragOver(targetRow, { dataTransfer })
-    expect(groupHeader.className).toContain("dsh-wg-drop")
-    fireEvent.drop(targetRow, { dataTransfer })
+
+    const afterTransfer = dragData()
+    fireEvent.dragStart(source, { dataTransfer: afterTransfer })
+    fireDragAt(targetRow, "dragover", afterTransfer, 125)
+    expect(targetRow.className).toContain("drop-after")
+    expect(groupHeader.className).not.toContain("dsh-wg-drop")
+    fireDragAt(targetRow, "drop", afterTransfer, 125)
     await waitFor(() => {
-      expect(actions.assignSession).toHaveBeenCalledWith("w1", "s2", "g1")
+      expect(actions.placeSession).toHaveBeenCalledWith("w1", "s2", "g1", ["s1", "s2"])
+    })
+
+    const beforeTransfer = dragData()
+    fireEvent.dragStart(source, { dataTransfer: beforeTransfer })
+    fireDragAt(targetRow, "dragover", beforeTransfer, 105)
+    expect(targetRow.className).toContain("drop-before")
+    fireDragAt(targetRow, "drop", beforeTransfer, 105)
+    await waitFor(() => {
+      expect(actions.placeSession).toHaveBeenLastCalledWith("w1", "s2", "g1", ["s2", "s1"])
     })
 
     const sectionTransfer = dragData()
     fireEvent.dragStart(source, { dataTransfer: sectionTransfer })
     fireEvent.dragOver(section, { dataTransfer: sectionTransfer })
+    expect(groupHeader.className).toContain("dsh-wg-drop")
     fireEvent.drop(section, { dataTransfer: sectionTransfer })
     await waitFor(() => {
-      expect(actions.assignSession).toHaveBeenCalledTimes(2)
+      expect(actions.placeSession).toHaveBeenLastCalledWith("w1", "s2", "g1", ["s1", "s2"])
     })
-    expect(actions.assignSession).toHaveBeenLastCalledWith("w1", "s2", "g1")
 
     const ungroupedSection = mustQuery<HTMLElement>(container, '.dsh-wg-section[data-section-key="u:w1"]')
     const ungroupedTransfer = dragData()
@@ -611,9 +747,52 @@ describe("WorkspaceGroupsBrowser", () => {
     expect(mustQuery<HTMLElement>(ungroupedSection, ".dsh-wg-ungroupedrow").className).toContain("dsh-wg-drop")
     fireEvent.drop(ungroupedSection, { dataTransfer: ungroupedTransfer })
     await waitFor(() => {
-      expect(actions.assignSession).toHaveBeenLastCalledWith("w1", "s1", null)
+      expect(actions.placeSession).toHaveBeenLastCalledWith("w1", "s1", null, ["s2", "s1"])
     })
     expect(actions.openSession).not.toHaveBeenCalled()
+  })
+
+  it("reorders sessions inside the same group and skips no-op or self drops", async () => {
+    const actions = createActions()
+    const sessions = sessionList(
+      sessionFixture("s1", "First session", 1000),
+      sessionFixture("s2", "Second session", 2000),
+    )
+    const { container } = renderBrowser({
+      actions,
+      sessions,
+      workspaceSet: workspaceSnapshot([workspaceFixture("w1", "Alpha", ["s1", "s2"])]),
+      controller: {
+        status: "ready",
+        state: { version: 1, revision: 1, workspaces: { w1: { groups: [{ id: "g1", name: "Work", sessionIds: ["s1", "s2"] }] } } },
+        revision: 1,
+        error: null,
+      },
+    })
+    const section = mustQuery<HTMLElement>(container, '.dsh-wg-section[data-group-id="g1"]')
+    const s1Row = mustQuery<HTMLElement>(section, '[data-session-id="s1"]')
+    const s2Row = mustQuery<HTMLElement>(section, '[data-session-id="s2"]')
+    const rowRect = () => ({ top: 100, bottom: 132, height: 32, left: 0, right: 200, width: 200, x: 0, y: 100, toJSON: () => ({}) })
+    s1Row.getBoundingClientRect = rowRect
+    s2Row.getBoundingClientRect = rowRect
+    const transfer = dragData()
+    fireEvent.dragStart(s1Row, { dataTransfer: transfer })
+    fireDragAt(s2Row, "dragover", transfer, 105)
+    expect(s2Row.className).toContain("drop-before")
+    fireDragAt(s2Row, "drop", transfer, 105)
+    await waitFor(() => {
+      expect(actions.placeSession).toHaveBeenCalledWith("w1", "s1", "g1", ["s1", "s2"])
+    })
+
+    const selfTransfer = dragData()
+    fireEvent.dragStart(s1Row, { dataTransfer: selfTransfer })
+    fireDragAt(s1Row, "drop", selfTransfer, 105)
+    const noopTransfer = dragData()
+    fireEvent.dragStart(s2Row, { dataTransfer: noopTransfer })
+    fireDragAt(s1Row, "dragover", noopTransfer, 105)
+    fireDragAt(s1Row, "drop", noopTransfer, 105)
+    await Promise.resolve()
+    expect(actions.placeSession).toHaveBeenCalledTimes(1)
   })
 
   it("ignores drops from another workspace and malformed drag payloads", async () => {
@@ -633,7 +812,7 @@ describe("WorkspaceGroupsBrowser", () => {
     expect(foreignTarget.className).not.toContain("dsh-wg-drop")
     fireEvent.drop(foreignTarget, { dataTransfer })
     await Promise.resolve()
-    expect(actions.assignSession).not.toHaveBeenCalled()
+    expect(actions.placeSession).not.toHaveBeenCalled()
 
     const malformed = {
       effectAllowed: "none", dropEffect: "none",
@@ -643,7 +822,7 @@ describe("WorkspaceGroupsBrowser", () => {
     const target = mustQuery<HTMLElement>(container, '.dsh-wg-section[data-group-id="g1"] .dsh-wg-grouprow')
     fireEvent.drop(target, { dataTransfer: malformed })
     await Promise.resolve()
-    expect(actions.assignSession).not.toHaveBeenCalled()
+    expect(actions.placeSession).not.toHaveBeenCalled()
   })
 
   it("refuses an ungrouped drop when the workspace has no groups in Host state", async () => {
@@ -662,7 +841,7 @@ describe("WorkspaceGroupsBrowser", () => {
     expect(header.className).toContain("dsh-wg-drop")
     fireEvent.drop(header, { dataTransfer })
     await Promise.resolve()
-    expect(actions.assignSession).not.toHaveBeenCalled()
+    expect(actions.placeSession).not.toHaveBeenCalled()
   })
 
   it("shows sync and action errors with retry, plus loading and empty states", () => {

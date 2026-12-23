@@ -4,7 +4,7 @@ import type { BrowserProps, Point } from "../contract.ts"
 import { errorMessage } from "../ui-store.ts"
 import {
   deriveSearchResults, deriveTree,
-  type SearchContent, type SearchResultNode, type SectionNode, type SessionNode, type WorkspaceTreeNode,
+  type SearchContent, type SearchResultNode, type SectionNode, type SectionStatusTone, type SessionNode, type WorkspaceTreeNode,
 } from "../tree.ts"
 import { SEARCH_DEBOUNCE_MS, isSearchDisabledError, sanitizeSearchQuery } from "../search.ts"
 import { GROUP_NAME_MAX_LENGTH } from "../../protocol.ts"
@@ -13,13 +13,55 @@ import { ErrorBanner, InlineInput, OverflowButton } from "./parts.tsx"
 import { SessionRow } from "./SessionRow.tsx"
 import { GroupHeader } from "./GroupHeader.tsx"
 import { SearchResults } from "./SearchResults.tsx"
+import { StatusIcon } from "./StatusIcon.tsx"
+
+const WORKSPACE_STATUS_KEYS: Record<SectionStatusTone, string> = {
+  running: "status.workspaceRunning",
+  failed: "status.workspaceFailed",
+  completed: "status.workspaceCompleted",
+}
 
 interface DragPayload {
   readonly sessionId: string
   readonly workspaceId: string
 }
 
+type DropPosition = "before" | "after"
+
+interface DropTargetState {
+  readonly sectionKey: string
+  readonly rowId: string | null
+  readonly position: DropPosition
+}
+
 const CLOCK_TICK_MS = 60_000
+
+function sessionRowOf(target: EventTarget | null, container: Element): { readonly id: string; readonly element: HTMLElement } | null {
+  if (!(target instanceof Element)) return null
+  const row = target.closest("[data-session-id]")
+  if (!(row instanceof HTMLElement) || !container.contains(row)) return null
+  const id = row.dataset.sessionId
+  return id === undefined || id === "" ? null : { id, element: row }
+}
+
+function dropPositionOf(event: DragEvent<HTMLDivElement>, row: HTMLElement): DropPosition {
+  const rect = row.getBoundingClientRect()
+  return event.clientY < rect.top + rect.height / 2 ? "before" : "after"
+}
+
+function placementOrder(
+  section: SectionNode,
+  sessionId: string,
+  anchor: { readonly id: string; readonly position: DropPosition } | null,
+): string[] {
+  const base = section.memberIds.filter(id => id !== sessionId)
+  let index = base.length
+  if (anchor !== null) {
+    const at = base.indexOf(anchor.id)
+    if (at !== -1) index = anchor.position === "before" ? at : at + 1
+  }
+  return [...base.slice(0, index), sessionId, ...base.slice(index)]
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -61,7 +103,7 @@ export function WorkspaceGroupsBrowser(props: BrowserProps): ReactElement {
   const [searchDisabled, setSearchDisabled] = useState(false)
   const [now, setNow] = useState(() => Date.now())
   const [dragging, setDragging] = useState<DragPayload | null>(null)
-  const [dropTarget, setDropTarget] = useState<string | null>(null)
+  const [dropTarget, setDropTarget] = useState<DropTargetState | null>(null)
   const trimmedQuery = query.trim()
   const searchSessions = actions.searchSessions
 
@@ -203,12 +245,15 @@ export function WorkspaceGroupsBrowser(props: BrowserProps): ReactElement {
       if (dragging === null || dragging.workspaceId !== section.workspaceId) return
       event.preventDefault()
       event.dataTransfer.dropEffect = "move"
-      setDropTarget(section.key)
+      const row = sessionRowOf(event.target, event.currentTarget)
+      setDropTarget(row === null
+        ? { sectionKey: section.key, rowId: null, position: "after" }
+        : { sectionKey: section.key, rowId: row.id, position: dropPositionOf(event, row.element) })
     },
     onDragLeave: (event: DragEvent<HTMLDivElement>): void => {
       const next = event.relatedTarget
       if (next instanceof Node && event.currentTarget.contains(next)) return
-      setDropTarget(current => current === section.key ? null : current)
+      setDropTarget(current => current !== null && current.sectionKey === section.key ? null : current)
     },
     onDrop: (event: DragEvent<HTMLDivElement>): void => {
       const payload = readDragPayload(event)
@@ -217,8 +262,13 @@ export function WorkspaceGroupsBrowser(props: BrowserProps): ReactElement {
       const workspaceId = section.workspaceId
       if (payload === null || workspaceId === null || payload.workspaceId !== workspaceId) return
       if (assignGroupId === null && (controller.state.workspaces[workspaceId]?.groups.length ?? 0) === 0) return
+      const row = sessionRowOf(event.target, event.currentTarget)
+      if (row !== null && row.id === payload.sessionId) return
       event.preventDefault()
-      void actions.assignSession(workspaceId, payload.sessionId, assignGroupId)
+      const anchor = row === null ? null : { id: row.id, position: dropPositionOf(event, row.element) }
+      const order = placementOrder(section, payload.sessionId, anchor)
+      if (order.length === section.memberIds.length && order.every((id, index) => id === section.memberIds[index])) return
+      void actions.placeSession(workspaceId, payload.sessionId, assignGroupId, order)
     },
   })
 
@@ -229,6 +279,9 @@ export function WorkspaceGroupsBrowser(props: BrowserProps): ReactElement {
       now={now}
       t={t}
       dragging={dragging !== null && dragging.sessionId === session.id}
+      dropPosition={dropTarget !== null && dropTarget.sectionKey === section.key && dropTarget.rowId === session.id
+        ? dropTarget.position
+        : null}
       onOpen={openNode}
       onArchive={archiveNode}
       onUnarchive={unarchiveNode}
@@ -263,7 +316,7 @@ export function WorkspaceGroupsBrowser(props: BrowserProps): ReactElement {
           <GroupHeader
             section={section}
             t={t}
-            dropActive={dropTarget === section.key}
+            dropActive={dropTarget !== null && dropTarget.sectionKey === section.key && dropTarget.rowId === null}
             onToggle={() => { actions.toggleGroupCollapsed(groupId) }}
             onMenu={(point) => { actions.openGroupMenu(workspaceId, groupId, section.name, point) }}
             onNewSession={() => { void actions.createSessionInGroup(workspaceId, groupId) }}
@@ -293,7 +346,7 @@ export function WorkspaceGroupsBrowser(props: BrowserProps): ReactElement {
         <GroupHeader
           section={section}
           t={t}
-          dropActive={dropTarget === section.key}
+          dropActive={dropTarget !== null && dropTarget.sectionKey === section.key && dropTarget.rowId === null}
           onToggle={() => { actions.toggleUngroupedCollapsed(section.key) }}
           onNewSession={() => { actions.startSession(workspaceId) }}
         />
@@ -324,6 +377,9 @@ export function WorkspaceGroupsBrowser(props: BrowserProps): ReactElement {
         >
           <span className={`dsh-wg-chevron${node.expanded ? " open" : ""}`}><IconChevronRight /></span>
           <span className="dsh-wg-leading"><IconFolder /></span>
+          {node.status === undefined
+            ? null
+            : <StatusIcon tone={node.status} label={t(WORKSPACE_STATUS_KEYS[node.status])} />}
           <span className="dsh-wg-title">{node.label}</span>
           <span className="dsh-wg-count">{node.sessionCount}</span>
           <span className="dsh-wg-actions">

@@ -224,6 +224,10 @@ export class GroupController {
     return this.run({ type: "session.assign", workspaceId, sessionId, groupId })
   }
 
+  placeSession(workspaceId: string, sessionId: string, groupId: string | null, order: readonly string[]): Promise<boolean> {
+    return this.run({ type: "session.place", workspaceId, sessionId, groupId, order })
+  }
+
   removeSession(sessionId: string): Promise<boolean> {
     return this.run({ type: "session.remove", sessionId })
   }

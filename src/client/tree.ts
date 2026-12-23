@@ -5,6 +5,7 @@
  */
 import type { GroupState } from "../protocol.ts"
 import type { ArchivedFilter, ViewState } from "./view-store.ts"
+import type { StatusTone } from "./status.ts"
 export type { ArchivedFilter } from "./view-store.ts"
 
 export const SESSION_WATERMARK_BASE = 5
@@ -15,6 +16,9 @@ export const STRAY_SECTION_KEY = "stray"
 export const UNGROUPED_KEY = ""
 
 export type SessionPendingInteraction = "approval" | "plan-review" | "question"
+
+/** Section-level status tone aggregated from its sessions. */
+export type SectionStatusTone = Exclude<StatusTone, "pending">
 
 export interface SessionSummaryLike {
   readonly id: string
@@ -101,6 +105,10 @@ export interface SectionNode {
   readonly sessions: readonly SessionNode[]
   /** Rows the watermark withholds while the section is expanded. */
   readonly hiddenCount: number
+  /** Aggregated status of every visible member, independent of collapse and watermark. */
+  readonly status: SectionStatusTone | undefined
+  /** Every visible member in display order before the watermark trims rows. */
+  readonly memberIds: readonly string[]
   /** Effective watermark: stored reveal raised by the attention baseline. */
   readonly watermark: number
   /** Automatic baseline: base 5 raised to cover attention rows up to the auto cap. */
@@ -120,6 +128,8 @@ export interface WorkspaceTreeNode {
   /** Visible sessions across every group and the ungrouped bucket. */
   readonly sessionCount: number
   readonly containsCurrent: boolean
+  /** Aggregated status of every visible workspace session, independent of workspace collapse. */
+  readonly status: SectionStatusTone | undefined
   /** Group sections in Host state order; empty while the workspace is collapsed. */
   readonly sections: readonly SectionNode[]
   /** The ungrouped bucket, always present while the workspace is expanded. */
@@ -331,10 +341,12 @@ function orderSectionMembers(
   members: readonly SessionSummaryLike[],
   pinnedOrder: readonly string[],
   pinnedSet: ReadonlySet<string>,
+  savedOrder: readonly string[] | undefined,
   archived: ReadonlySet<string>,
 ): SessionSummaryLike[] {
   const placeholders: SessionSummaryLike[] = []
   const leading: SessionSummaryLike[] = []
+  const ordered: SessionSummaryLike[] = []
   const rest: SessionSummaryLike[] = []
   const byId = new Map(members.map(member => [member.id, member]))
   const used = new Set<string>()
@@ -350,6 +362,12 @@ function orderSectionMembers(
     leading.push(member)
     used.add(id)
   }
+  for (const id of savedOrder ?? []) {
+    const member = byId.get(id)
+    if (member === undefined || used.has(id)) continue
+    ordered.push(member)
+    used.add(id)
+  }
   for (const member of members) {
     if (!used.has(member.id)) rest.push(member)
   }
@@ -357,7 +375,7 @@ function orderSectionMembers(
     if (a.updatedAt !== b.updatedAt) return b.updatedAt - a.updatedAt
     return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
   })
-  return [...placeholders, ...leading, ...rest]
+  return [...placeholders, ...leading, ...ordered, ...rest]
 }
 
 /**
@@ -422,14 +440,28 @@ interface SectionArgs {
   readonly current: string | undefined
   readonly pinnedOrder: readonly string[]
   readonly pinnedSet: ReadonlySet<string>
+  readonly savedOrder?: readonly string[] | undefined
   readonly archived: ReadonlySet<string>
   readonly list: SessionListLike
   readonly statuses: ReadonlyMap<string, SessionStatusLike>
   readonly watermarks: Readonly<Record<string, number>>
 }
 
+function sectionStatus(nodes: readonly SessionNode[]): SectionStatusTone | undefined {
+  let completed = false
+  let failed = false
+  for (const node of nodes) {
+    if (node.running) return "running"
+    if (node.failed) failed = true
+    else if (node.completed) completed = true
+  }
+  if (failed) return "failed"
+  if (completed) return "completed"
+  return undefined
+}
+
 function buildSection(args: SectionArgs): SectionNode {
-  const ordered = orderSectionMembers(args.members, args.pinnedOrder, args.pinnedSet, args.archived)
+  const ordered = orderSectionMembers(args.members, args.pinnedOrder, args.pinnedSet, args.savedOrder, args.archived)
   const nodes = ordered.map(member => sessionNode(
     member, args.list, args.statuses, args.pinnedSet, args.archived, args.current,
     args.workspaceId ?? "", args.kind === "group" ? args.groupId : null,
@@ -449,6 +481,8 @@ function buildSection(args: SectionArgs): SectionNode {
     containsCurrent: args.current !== undefined && nodes.some(node => node.id === args.current),
     sessions: args.collapsed ? [] : visible.rows,
     hiddenCount: visible.hiddenCount,
+    status: sectionStatus(nodes),
+    memberIds: nodes.map(node => node.id),
     watermark,
     baseline,
     canToggleOverflow: baselineRows.hiddenCount > 0,
@@ -481,7 +515,8 @@ export function deriveTree(input: TreeInput): TreeResult {
     if (view.archivedFilter === "only" && visible.length === 0) continue
     const expanded = view.workspaceExpanded[workspace.workspaceId] ?? true
     const visibleIds = new Set(visible.map(summary => summary.id))
-    const wsGroups = groups.workspaces[workspace.workspaceId]?.groups ?? []
+    const storedWorkspace = groups.workspaces[workspace.workspaceId]
+    const wsGroups = storedWorkspace?.groups ?? []
     const assignment = new Map<string, string>()
     for (const group of wsGroups) {
       for (const sessionId of group.sessionIds) {
@@ -503,6 +538,7 @@ export function deriveTree(input: TreeInput): TreeResult {
         name: group.name,
         members: visible.filter(summary => assignment.get(summary.id) === group.id),
         collapsed: view.groupCollapsed[group.id] ?? false,
+        savedOrder: group.order,
       }))
       const ungroupedKey = ungroupedSectionKey(workspace.workspaceId)
       ungrouped = buildSection({
@@ -514,8 +550,12 @@ export function deriveTree(input: TreeInput): TreeResult {
         name: "",
         members: visible.filter(summary => !assignment.has(summary.id)),
         collapsed: view.ungroupedCollapsed[ungroupedKey] ?? false,
+        savedOrder: storedWorkspace?.ungroupedOrder,
       })
     }
+    const status = sectionStatus(visible.map(summary => sessionNode(
+      summary, list, statuses, pinnedSet, archived, current, workspace.workspaceId, null,
+    )))
     nodes.push({
       workspaceId: workspace.workspaceId,
       label: workspaceLabel(workspace.title, workspace.path),
@@ -524,6 +564,7 @@ export function deriveTree(input: TreeInput): TreeResult {
       expanded,
       sessionCount: visible.length,
       containsCurrent: current !== undefined && workspace.sessionIds.includes(current),
+      status,
       sections,
       ungrouped,
     })

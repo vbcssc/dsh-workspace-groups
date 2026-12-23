@@ -65,6 +65,30 @@ describe("parseState", () => {
     expect(parseState({ version: 1, revision: 0, workspaces: { "": { groups: [] } } })).toBeNull()
     expect(parseState({ version: 1, revision: 0, workspaces: { w: { groups: "no" } } })).toBeNull()
   })
+  it("preserves optional manual order fields and drops stale ids", () => {
+    const state = parseState({
+      version: 1,
+      revision: 4,
+      workspaces: {
+        w1: {
+          ungroupedOrder: ["s3", "s3", "s9", 4, "", "s4"],
+          groups: [{ id: "g1", name: "A", sessionIds: ["s1", "s2"], order: ["s2", "stale", "s2", "s1"] }],
+        },
+        w2: { groups: [] },
+      },
+    })
+    expect(state).toEqual({
+      version: 1,
+      revision: 4,
+      workspaces: {
+        w1: {
+          ungroupedOrder: ["s3", "s9", "s4"],
+          groups: [{ id: "g1", name: "A", sessionIds: ["s1", "s2"], order: ["s2", "s1"] }],
+        },
+        w2: { groups: [] },
+      },
+    })
+  })
   it("drops malformed groups individually and de-duplicates ids and sessions", () => {
     const state = parseState({
       version: 1,
@@ -99,6 +123,10 @@ describe("parseCommand / parseCommandRequest", () => {
     expect(parseCommand({ type: "group.move", workspaceId: "w", groupId: "g", toIndex: 2 })).toEqual({ type: "group.move", workspaceId: "w", groupId: "g", toIndex: 2 })
     expect(parseCommand({ type: "session.assign", workspaceId: "w", sessionId: "s", groupId: null })).toEqual({ type: "session.assign", workspaceId: "w", sessionId: "s", groupId: null })
     expect(parseCommand({ type: "session.assign", workspaceId: "w", sessionId: "s", groupId: "g" })).toEqual({ type: "session.assign", workspaceId: "w", sessionId: "s", groupId: "g" })
+    expect(parseCommand({ type: "session.place", workspaceId: "w", sessionId: "s", groupId: "g", order: ["s", "t"] }))
+      .toEqual({ type: "session.place", workspaceId: "w", sessionId: "s", groupId: "g", order: ["s", "t"] })
+    expect(parseCommand({ type: "session.place", workspaceId: "w", sessionId: "s", groupId: null, order: [] }))
+      .toEqual({ type: "session.place", workspaceId: "w", sessionId: "s", groupId: null, order: [] })
     expect(parseCommand({ type: "session.remove", sessionId: "s" })).toEqual({ type: "session.remove", sessionId: "s" })
   })
   it("rejects invalid commands", () => {
@@ -112,6 +140,10 @@ describe("parseCommand / parseCommandRequest", () => {
     expectGroupError(() => parseCommand({ type: "group.move", workspaceId: "w", groupId: "g", toIndex: "1" }), "invalid")
     expectGroupError(() => parseCommand({ type: "session.assign", workspaceId: "w", sessionId: "s", groupId: "" }), "invalid")
     expectGroupError(() => parseCommand({ type: "session.assign", workspaceId: "w", sessionId: "s", groupId: 5 }), "invalid")
+    expectGroupError(() => parseCommand({ type: "session.place", workspaceId: "w", sessionId: "s", groupId: "", order: [] }), "invalid")
+    expectGroupError(() => parseCommand({ type: "session.place", workspaceId: "w", sessionId: "s", groupId: "g", order: "x" }), "invalid")
+    expectGroupError(() => parseCommand({ type: "session.place", workspaceId: "w", sessionId: "s", groupId: "g", order: ["s", 4] }), "invalid")
+    expectGroupError(() => parseCommand({ type: "session.place", workspaceId: "w", sessionId: "s", groupId: "g", order: [""] }), "invalid")
     expectGroupError(() => parseCommand({ type: "session.remove", sessionId: "" }), "invalid")
   })
   it("wraps {command} for the POST body", () => {
@@ -205,6 +237,59 @@ describe("reduce", () => {
     const unchanged = reduce(next, { type: "session.remove", sessionId: "missing" }, idFactory())
     expect(unchanged.workspaces).toEqual(next.workspaces)
     expect(unchanged.revision).toBe(next.revision + 1)
+  })
+  it("places sessions with an explicit order, keeps orders consistent across groups, and removes stale entries", () => {
+    let state = applyAll([
+      { type: "group.create", workspaceId: "w1", name: "A" },
+      { type: "group.create", workspaceId: "w1", name: "B" },
+    ])
+    state = reduce(state, { type: "session.place", workspaceId: "w1", sessionId: "s1", groupId: "g_1", order: ["ghost", "s1"] }, idFactory())
+    expect(state.workspaces["w1"]?.groups[0]).toEqual({ id: "g_1", name: "A", sessionIds: ["s1"], order: ["s1"] })
+    state = reduce(state, { type: "session.place", workspaceId: "w1", sessionId: "s2", groupId: "g_1", order: ["s2", "s1", "s2"] }, idFactory())
+    expect(state.workspaces["w1"]?.groups[0]).toEqual({ id: "g_1", name: "A", sessionIds: ["s1", "s2"], order: ["s2", "s1"] })
+    state = reduce(state, { type: "session.place", workspaceId: "w1", sessionId: "s1", groupId: null, order: ["s1", "s1"] }, idFactory())
+    expect(state.workspaces["w1"]?.ungroupedOrder).toEqual(["s1"])
+    expect(state.workspaces["w1"]?.groups[0]).toEqual({ id: "g_1", name: "A", sessionIds: ["s2"], order: ["s2"] })
+    state = reduce(state, { type: "session.place", workspaceId: "w1", sessionId: "s2", groupId: "g_2", order: ["s2", "ghost"] }, idFactory())
+    expect(state.workspaces["w1"]?.groups[0]?.order).toEqual([])
+    expect(state.workspaces["w1"]?.groups[1]).toEqual({ id: "g_2", name: "B", sessionIds: ["s2"], order: ["s2"] })
+    expect(state.workspaces["w1"]?.ungroupedOrder).toEqual(["s1"])
+    state = reduce(state, { type: "session.place", workspaceId: "w1", sessionId: "s1", groupId: "g_2", order: ["s1"] }, idFactory())
+    expect(state.workspaces["w1"]?.ungroupedOrder).toEqual([])
+    expectGroupError(() => reduce(state, { type: "session.place", workspaceId: "w1", sessionId: "s1", groupId: "gX", order: ["s1"] }, idFactory()), "unknown_group")
+    expectGroupError(() => reduce(state, { type: "session.place", workspaceId: "wX", sessionId: "s1", groupId: null, order: ["s1"] }, idFactory()), "unknown_workspace")
+  })
+  it("keeps manual orders consistent across assign, remove and group operations", () => {
+    let state: GroupState = {
+      version: 1,
+      revision: 0,
+      workspaces: {
+        w1: {
+          ungroupedOrder: ["u1", "u2"],
+          groups: [
+            { id: "g1", name: "A", sessionIds: ["s1", "s2"], order: ["s2", "s1"] },
+            { id: "g2", name: "B", sessionIds: [], order: [] },
+          ],
+        },
+      },
+    }
+    state = reduce(state, { type: "session.assign", workspaceId: "w1", sessionId: "s1", groupId: "g2" }, idFactory())
+    expect(state.workspaces["w1"]?.groups[0]).toEqual({ id: "g1", name: "A", sessionIds: ["s2"], order: ["s2"] })
+    expect(state.workspaces["w1"]?.groups[1]).toEqual({ id: "g2", name: "B", sessionIds: ["s1"], order: ["s1"] })
+    state = reduce(state, { type: "session.assign", workspaceId: "w1", sessionId: "u1", groupId: null }, idFactory())
+    expect(state.workspaces["w1"]?.ungroupedOrder).toEqual(["u2", "u1"])
+    state = reduce(state, { type: "group.rename", workspaceId: "w1", groupId: "g1", name: "Renamed" }, idFactory())
+    expect(state.workspaces["w1"]?.ungroupedOrder).toEqual(["u2", "u1"])
+    state = reduce(state, { type: "group.move", workspaceId: "w1", groupId: "g1", toIndex: 1 }, idFactory())
+    expect(state.workspaces["w1"]?.ungroupedOrder).toEqual(["u2", "u1"])
+    state = reduce(state, { type: "group.create", workspaceId: "w1", name: "C" }, idFactory())
+    expect(state.workspaces["w1"]?.ungroupedOrder).toEqual(["u2", "u1"])
+    state = reduce(state, { type: "session.remove", sessionId: "s1" }, idFactory())
+    expect(state.workspaces["w1"]?.groups.find(group => group.id === "g2")).toEqual({ id: "g2", name: "B", sessionIds: [], order: [] })
+    state = reduce(state, { type: "session.remove", sessionId: "u2" }, idFactory())
+    expect(state.workspaces["w1"]?.ungroupedOrder).toEqual(["u1"])
+    state = reduce(state, { type: "group.delete", workspaceId: "w1", groupId: "g1" }, idFactory())
+    expect(state.workspaces["w1"]?.ungroupedOrder).toEqual(["u1"])
   })
   it("keeps sessions separate per workspace", () => {
     const state = applyAll([

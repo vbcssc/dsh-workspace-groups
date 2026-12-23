@@ -432,6 +432,27 @@ export const STYLES = `
   outline: 1px dashed var(--dsw-alias-state-business-primary);
   outline-offset: -1px;
 }
+.dsh-wg-session.drop-before,
+.dsh-wg-session.drop-after {
+  position: relative;
+}
+.dsh-wg-session.drop-before::before,
+.dsh-wg-session.drop-after::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--dsw-alias-state-business-primary);
+  pointer-events: none;
+}
+.dsh-wg-session.drop-before::before {
+  top: -2px;
+}
+.dsh-wg-session.drop-after::after {
+  bottom: -2px;
+}
 .dsh-wg-searchresult {
   display: flex;
   flex-direction: column;

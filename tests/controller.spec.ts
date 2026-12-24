@@ -263,6 +263,38 @@ describe("GroupController polling and disposal", () => {
     }
   })
 
+  it("defaults to polling every second while visible so Host-side promotions appear promptly", async () => {
+    vi.useFakeTimers()
+    try {
+      const doc = fakeDocument()
+      const calls: Call[] = []
+      let first = true
+      const controller = new GroupController({
+        baseURI: () => "http://dsh.internal/",
+        document: doc,
+        fetch: async (url) => {
+          calls.push({ url })
+          if (first) {
+            first = false
+            return json({ state: stateAt(3) })
+          }
+          return json({ revision: 3, unchanged: true })
+        },
+      })
+      await controller.load()
+      calls.length = 0
+      const stop = controller.startPolling()
+      await vi.advanceTimersByTimeAsync(999)
+      expect(calls).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(calls).toHaveLength(1)
+      expect(calls[0]?.url).toBe(`http://dsh.internal${GROUP_STATE_PATH}?since=3`)
+      stop()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("dispose aborts in-flight requests and silences further updates", async () => {
     let aborted = false
     const controller = new GroupController({

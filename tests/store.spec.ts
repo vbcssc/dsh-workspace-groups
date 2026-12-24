@@ -99,6 +99,35 @@ describe("GroupStore", () => {
     expect(state.workspaces["w1"]?.groups.map(g => g.name)).toEqual(["External", "Second"])
   })
 
+  it("loads legacy manual orders without invented timestamps and persists explicit promotions", async () => {
+    const path = join(dir, "state.json")
+    const legacy = {
+      version: 1,
+      revision: 7,
+      workspaces: {
+        w1: {
+          ungroupedOrder: ["u2", "u1"],
+          groups: [{ id: "g1", name: "A", sessionIds: ["s1", "s2"], order: ["s2", "s1"] }],
+        },
+      },
+    }
+    await writeFile(path, JSON.stringify(legacy, null, 2), "utf8")
+    const store = new GroupStore(path, undefined, () => "g_new")
+    await store.open()
+    expect(store.getState().workspaces["w1"]).toEqual({
+      ungroupedOrder: ["u2", "u1"],
+      groups: [{ id: "g1", name: "A", sessionIds: ["s1", "s2"], order: ["s2", "s1"] }],
+    })
+    const next = await store.apply({ type: "session.promote", workspaceId: "w1", sessionId: "s2" })
+    expect(next.workspaces["w1"]?.promoted?.["s2"]).toEqual(expect.any(Number))
+    expect(next.workspaces["w1"]?.groups[0]?.orderAt).toBeUndefined()
+    const disk = JSON.parse(await readFile(path, "utf8")) as { workspaces: Record<string, { promoted?: Record<string, number> }> }
+    expect(disk.workspaces["w1"]?.promoted).toEqual(next.workspaces["w1"]?.promoted)
+    const reopened = new GroupStore(path)
+    await reopened.open()
+    expect(reopened.getState()).toEqual(next)
+  })
+
   it("serializes concurrent applies", async () => {
     const path = join(dir, "state.json")
     let n = 0

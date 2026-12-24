@@ -188,6 +188,46 @@ describe("client apply", () => {
     fake.disposeAll()
   })
 
+  it("resets revealed rows when a workspace or section header collapses", async () => {
+    setupFetch()
+    const fake = createFakeContext()
+    apply(fake.ctx)
+    await flush()
+    const { actions, hooks } = faceOf(fake)
+    const watermarks = () => hooks.view.getSnapshot().watermarks
+
+    actions.setWatermark("g:g1", 30)
+    actions.toggleGroupCollapsed("g1")
+    expect(hooks.view.getSnapshot().groupCollapsed["g1"]).toBe(true)
+    expect(watermarks()).not.toHaveProperty(["g:g1"])
+    actions.toggleGroupCollapsed("g1")
+    expect(hooks.view.getSnapshot().groupCollapsed["g1"]).toBe(false)
+    expect(watermarks()).not.toHaveProperty(["g:g1"])
+
+    actions.setWatermark("g:g1", 30)
+    actions.setWatermark("u:w1", 20)
+    actions.toggleWorkspaceExpanded("w1")
+    expect(hooks.view.getSnapshot().workspaceExpanded["w1"]).toBe(false)
+    expect(watermarks()).toEqual({})
+    actions.toggleWorkspaceExpanded("w1")
+    expect(watermarks()).toEqual({})
+
+    actions.setWatermark("u:w1", 20)
+    actions.toggleUngroupedCollapsed("u:w1")
+    expect(watermarks()).toEqual({})
+    actions.setWatermark("stray", 20)
+    actions.toggleUngroupedCollapsed("stray")
+    expect(watermarks()).toEqual({})
+
+    actions.setWatermark("g:g1", 30)
+    actions.setWatermark("u:w1", 20)
+    actions.setAllExpanded(false)
+    expect(watermarks()).toEqual({})
+    actions.setAllExpanded(true)
+    expect(watermarks()).toEqual({})
+    fake.disposeAll()
+  })
+
   it("maps pin and unpin failures to localized messages and clears the error on success", async () => {
     setupFetch()
     const fake = createFakeContext()

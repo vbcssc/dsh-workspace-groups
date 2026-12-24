@@ -41,8 +41,16 @@ describe("parseViewState", () => {
       groupCollapsed: { g1: true },
       ungroupedCollapsed: { "u:w1": true },
       archivedFilter: "only",
-      watermarks: { k1: 3 },
+      watermarks: {},
     })
+  })
+
+  it("ignores watermarks left in storage by older builds", () => {
+    const parsed = parseViewState(JSON.stringify({
+      archivedFilter: "default",
+      watermarks: { "g:g1": 1_000_000_000, "u:w1": 95 },
+    }))
+    expect(parsed.watermarks).toEqual({})
   })
 
   it("falls back to default archived filter for unknown values", () => {
@@ -76,8 +84,9 @@ describe("ViewStore", () => {
       watermarks: { "g:g1": 7 },
     })
     expect(storage.data.has(VIEW_STORAGE_KEY)).toBe(true)
+    expect(JSON.parse(storage.data.get(VIEW_STORAGE_KEY) ?? "{}")).not.toHaveProperty("watermarks")
     const reloaded = new ViewStore(storage)
-    expect(reloaded.getSnapshot()).toEqual(store.getSnapshot())
+    expect(reloaded.getSnapshot()).toEqual({ ...store.getSnapshot(), watermarks: {} })
     store.toggleWorkspaceExpanded("w1")
     expect(store.getSnapshot().workspaceExpanded["w1"]).toBe(true)
     unsubscribe()
@@ -120,6 +129,23 @@ describe("ViewStore", () => {
     expect(store.getSnapshot().watermarks["k"]).toBe(4)
   })
 
+  it("drops the named watermarks in one write and ignores keys that are not stored", () => {
+    const store = new ViewStore(new FakeStorage())
+    store.setWatermark("g:g1", 20)
+    store.setWatermark("u:w1", 30)
+    let emissions = 0
+    store.subscribe(() => { emissions += 1 })
+    store.clearWatermarks(["g:g1", "missing"])
+    expect(store.getSnapshot().watermarks).toEqual({ "u:w1": 30 })
+    expect(emissions).toBe(1)
+    store.clearWatermarks(["missing"])
+    store.clearWatermarks([])
+    expect(emissions).toBe(1)
+    store.setWatermark("g:g1", 40)
+    store.clearWatermarks(["g:g1"])
+    expect(store.getSnapshot().watermarks).toEqual({ "u:w1": 30 })
+  })
+
   it("collapses every listed section in one write and expands back to defaults", () => {
     const storage = new FakeStorage()
     const store = new ViewStore(storage)
@@ -133,7 +159,7 @@ describe("ViewStore", () => {
       groupCollapsed: { g1: true, g2: true },
       ungroupedCollapsed: { "u:w1": true, "u:w2": true, stray: true },
       archivedFilter: "only",
-      watermarks: { "g:g1": 5 },
+      watermarks: {},
     })
     expect(emissions).toBe(1)
     expect(new ViewStore(storage).getSnapshot()).toEqual(store.getSnapshot())
@@ -143,7 +169,7 @@ describe("ViewStore", () => {
       groupCollapsed: {},
       ungroupedCollapsed: {},
       archivedFilter: "only",
-      watermarks: { "g:g1": 5 },
+      watermarks: {},
     })
     expect(emissions).toBe(2)
     store.expandAll()

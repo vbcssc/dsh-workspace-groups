@@ -3,19 +3,20 @@ import { GroupController } from "./controller.ts"
 import { ViewStore, type ArchivedFilter } from "./view-store.ts"
 import { INITIAL_UI_STATE, SnapshotStore, errorMessage, type UiState } from "./ui-store.ts"
 import { NS, dictionaries } from "./locales.ts"
-import { STRAY_SECTION_KEY, ungroupedSectionKey } from "./tree.ts"
+import { STRAY_SECTION_KEY, groupWatermarkKey, ungroupedSectionKey } from "./tree.ts"
 import { STYLE_ID, STYLES } from "./styles.ts"
 import { registerMenus } from "./menus.ts"
 import { SessionSearchError } from "./search.ts"
 import { currentMainSessionId, deleteSessionWithRelease, SessionDeleteUnavailableError } from "./session-delete.ts"
 import type { Translate } from "./time.ts"
 import { WorkspaceGroupsBrowser } from "./components/Browser.tsx"
+import { installForkInheritance, planForkPlacement } from "./fork-inherit.ts"
 import type { BrowserActions, ClientContext } from "./contract.ts"
 
 /** Cordis services this client plugin waits for. */
 export const inject = ["slots", "locale", "uiWorkspace", "contextMenus", "workspaces", "sessions"]
 
-const POLL_INTERVAL_MS = 10_000
+const POLL_INTERVAL_MS = 1_000
 
 function archiveFailureMessage(error: unknown, t: Translate): string {
   if (error instanceof Error && error.name === "WorkspaceArchiveError") {
@@ -280,9 +281,21 @@ export function apply(ctx: ClientContext): void {
         : { ...state, pendingRenameWorkspaceId: null, pendingDeleteWorkspaceId: null })
     },
     clearActionError,
-    toggleWorkspaceExpanded: (workspaceId) => { viewStore.toggleWorkspaceExpanded(workspaceId) },
-    toggleGroupCollapsed: (groupId) => { viewStore.toggleGroupCollapsed(groupId) },
-    toggleUngroupedCollapsed: (sectionKey) => { viewStore.toggleUngroupedCollapsed(sectionKey) },
+    toggleWorkspaceExpanded: (workspaceId) => {
+      if (viewStore.getSnapshot().workspaceExpanded[workspaceId] ?? true) {
+        const groups = controller.getSnapshot().state.workspaces[workspaceId]?.groups ?? []
+        viewStore.clearWatermarks([...groups.map(group => groupWatermarkKey(group.id)), ungroupedSectionKey(workspaceId)])
+      }
+      viewStore.toggleWorkspaceExpanded(workspaceId)
+    },
+    toggleGroupCollapsed: (groupId) => {
+      if (!(viewStore.getSnapshot().groupCollapsed[groupId] ?? false)) viewStore.clearWatermarks([groupWatermarkKey(groupId)])
+      viewStore.toggleGroupCollapsed(groupId)
+    },
+    toggleUngroupedCollapsed: (sectionKey) => {
+      if (!(viewStore.getSnapshot().ungroupedCollapsed[sectionKey] ?? false)) viewStore.clearWatermarks([sectionKey])
+      viewStore.toggleUngroupedCollapsed(sectionKey)
+    },
     setWatermark: (sectionKey, value) => { viewStore.setWatermark(sectionKey, value) },
     setArchivedFilter: (filter: ArchivedFilter) => { viewStore.setArchivedFilter(filter) },
     setAllExpanded: (expanded) => {
@@ -313,6 +326,30 @@ export function apply(ctx: ClientContext): void {
       controller.dispose()
     }
   }, "workspace-groups: controller lifetime")
+
+  ctx.effect(() => installForkInheritance(
+    ctx.uiWorkspace,
+    async (sourceSessionId, childSessionId) => {
+      await controller.load()
+      if (controller.getSnapshot().status !== "ready") return
+      const list = ctx.sessions.list?.getSnapshot()
+      if (list === undefined) return
+      const placement = planForkPlacement({
+        sourceSessionId,
+        childSessionId,
+        list,
+        workspaceSet: ctx.workspaces.list.getSnapshot(),
+        groups: controller.getSnapshot().state,
+        view: viewStore.getSnapshot(),
+      })
+      if (placement === null) return
+      const placed = await controller.placeSession(
+        placement.workspaceId, childSessionId, placement.groupId, placement.order,
+      )
+      if (!placed) console.warn("workspace-groups: failed to inherit fork placement", childSessionId)
+    },
+    (error) => { console.warn("workspace-groups: failed to inherit fork placement", error) },
+  ), "workspace-groups: fork inheritance")
 
   const face = {
     actions,

@@ -48,6 +48,8 @@ export interface UiWorkspaceService {
   unarchiveSession(sessionId: string): Promise<void>
   pinSession(sessionId: string): Promise<void>
   unpinSession(sessionId: string): Promise<void>
+  /** Present on current DSH clients; absent on older injectors. */
+  forkSession?(sessionId: string, onCreated?: (childId: string) => void, options?: { readonly allowMigration?: boolean; readonly atSeq?: number }): Promise<string>
   archiveAllSessions(workspaceId: string): Promise<readonly string[]>
   pickDirectory(): Promise<string | null>
 }

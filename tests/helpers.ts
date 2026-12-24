@@ -51,6 +51,7 @@ export interface FakeContext {
     readonly unarchiveSession: ReturnType<typeof vi.fn>
     readonly pinSession: ReturnType<typeof vi.fn>
     readonly unpinSession: ReturnType<typeof vi.fn>
+    readonly forkSession: ReturnType<typeof vi.fn>
     readonly archiveAllSessions: ReturnType<typeof vi.fn>
     readonly pickDirectory: ReturnType<typeof vi.fn>
     readonly createWorkspace: ReturnType<typeof vi.fn>
@@ -178,6 +179,11 @@ export function createFakeContext(): FakeContext {
   const unarchiveSession = vi.fn(async () => {})
   const pinSession = vi.fn(async () => {})
   const unpinSession = vi.fn(async () => {})
+  const forkSession = vi.fn(async (_sessionId: string, onCreated?: (childId: string) => void) => {
+    const childId = "session-fork"
+    onCreated?.(childId)
+    return childId
+  })
   const archiveAllSessions = vi.fn(async () => [] as readonly string[])
   const pickDirectory = vi.fn(async () => null as string | null)
   const createWorkspace = vi.fn(async () => undefined)
@@ -224,6 +230,7 @@ export function createFakeContext(): FakeContext {
       unarchiveSession,
       pinSession,
       unpinSession,
+      forkSession,
       archiveAllSessions,
       pickDirectory,
     },
@@ -259,7 +266,7 @@ export function createFakeContext(): FakeContext {
   return {
     ctx, effects, slotRegistrations, injectedSlotKeys, menuContributions, openedMenus, registeredLocales, workspaceList: list, sessionsList,
     spies: {
-      openSession, startSession, connectWorkspace, archiveSession, unarchiveSession, pinSession, unpinSession, archiveAllSessions, pickDirectory,
+      openSession, startSession, connectWorkspace, archiveSession, unarchiveSession, pinSession, unpinSession, forkSession, archiveAllSessions, pickDirectory,
       createWorkspace, renameWorkspace, deleteWorkspace, searchSessions, refreshSessions,
     },
     disposeAll() {

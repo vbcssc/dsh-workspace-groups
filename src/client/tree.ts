@@ -8,7 +8,7 @@ import type { ArchivedFilter, ViewState } from "./view-store.ts"
 import type { StatusTone } from "./status.ts"
 export type { ArchivedFilter } from "./view-store.ts"
 
-export const SESSION_WATERMARK_BASE = 5
+export const SESSION_WATERMARK_BASE = 10
 export const SESSION_WATERMARK_AUTO_MAX = 50
 /** Finite sentinel persisted instead of Infinity for a fully revealed section. */
 export const WATERMARK_SHOW_ALL = 1_000_000_000
@@ -335,19 +335,24 @@ function sessionNode(
 
 /**
  * Order section members: current blank first, then pinned non-archived rows in
- * pin order, then the rest by recency.
+ * pin order, then recent rows by recency, then the rest of the saved manual
+ * order. Recent rows are members missing from the saved order (new arrivals)
+ * and members the user promoted by sending a message after the manual order
+ * was authored. A manual drop later than a promotion restores saved order.
  */
 function orderSectionMembers(
   members: readonly SessionSummaryLike[],
   pinnedOrder: readonly string[],
   pinnedSet: ReadonlySet<string>,
   savedOrder: readonly string[] | undefined,
+  savedOrderAt: number | undefined,
+  promoted: Readonly<Record<string, number>> | undefined,
   archived: ReadonlySet<string>,
 ): SessionSummaryLike[] {
   const placeholders: SessionSummaryLike[] = []
   const leading: SessionSummaryLike[] = []
-  const ordered: SessionSummaryLike[] = []
-  const rest: SessionSummaryLike[] = []
+  const recent: SessionSummaryLike[] = []
+  const held: SessionSummaryLike[] = []
   const byId = new Map(members.map(member => [member.id, member]))
   const used = new Set<string>()
   for (const member of members) {
@@ -362,20 +367,30 @@ function orderSectionMembers(
     leading.push(member)
     used.add(id)
   }
-  for (const id of savedOrder ?? []) {
-    const member = byId.get(id)
-    if (member === undefined || used.has(id)) continue
-    ordered.push(member)
-    used.add(id)
+  const savedIds = new Set(savedOrder ?? [])
+  const activePromotion = (member: SessionSummaryLike): number | undefined => {
+    const at = promoted?.[member.id]
+    if (at === undefined) return undefined
+    return savedOrderAt === undefined || at > savedOrderAt ? at : undefined
   }
   for (const member of members) {
-    if (!used.has(member.id)) rest.push(member)
+    if (used.has(member.id)) continue
+    if (!savedIds.has(member.id) || activePromotion(member) !== undefined) recent.push(member)
   }
-  rest.sort((a, b) => {
-    if (a.updatedAt !== b.updatedAt) return b.updatedAt - a.updatedAt
+  const recentIds = new Set(recent.map(member => member.id))
+  for (const id of savedOrder ?? []) {
+    const member = byId.get(id)
+    if (member === undefined || used.has(id) || recentIds.has(id)) continue
+    held.push(member)
+  }
+  const recency = (member: SessionSummaryLike): number => activePromotion(member) ?? member.updatedAt
+  recent.sort((a, b) => {
+    const left = recency(a)
+    const right = recency(b)
+    if (left !== right) return right - left
     return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
   })
-  return [...placeholders, ...leading, ...ordered, ...rest]
+  return [...placeholders, ...leading, ...recent, ...held]
 }
 
 /**
@@ -441,6 +456,8 @@ interface SectionArgs {
   readonly pinnedOrder: readonly string[]
   readonly pinnedSet: ReadonlySet<string>
   readonly savedOrder?: readonly string[] | undefined
+  readonly savedOrderAt?: number | undefined
+  readonly promoted?: Readonly<Record<string, number>> | undefined
   readonly archived: ReadonlySet<string>
   readonly list: SessionListLike
   readonly statuses: ReadonlyMap<string, SessionStatusLike>
@@ -461,7 +478,9 @@ function sectionStatus(nodes: readonly SessionNode[]): SectionStatusTone | undef
 }
 
 function buildSection(args: SectionArgs): SectionNode {
-  const ordered = orderSectionMembers(args.members, args.pinnedOrder, args.pinnedSet, args.savedOrder, args.archived)
+  const ordered = orderSectionMembers(
+    args.members, args.pinnedOrder, args.pinnedSet, args.savedOrder, args.savedOrderAt, args.promoted, args.archived,
+  )
   const nodes = ordered.map(member => sessionNode(
     member, args.list, args.statuses, args.pinnedSet, args.archived, args.current,
     args.workspaceId ?? "", args.kind === "group" ? args.groupId : null,
@@ -528,6 +547,7 @@ export function deriveTree(input: TreeInput): TreeResult {
     if (expanded) {
       const shared = {
         current, pinnedOrder, pinnedSet, archived, list, statuses, watermarks: view.watermarks,
+        promoted: storedWorkspace?.promoted,
       }
       sections = wsGroups.map(group => buildSection({
         ...shared,
@@ -539,6 +559,7 @@ export function deriveTree(input: TreeInput): TreeResult {
         members: visible.filter(summary => assignment.get(summary.id) === group.id),
         collapsed: view.groupCollapsed[group.id] ?? false,
         savedOrder: group.order,
+        savedOrderAt: group.orderAt,
       }))
       const ungroupedKey = ungroupedSectionKey(workspace.workspaceId)
       ungrouped = buildSection({
@@ -551,6 +572,7 @@ export function deriveTree(input: TreeInput): TreeResult {
         members: visible.filter(summary => !assignment.has(summary.id)),
         collapsed: view.ungroupedCollapsed[ungroupedKey] ?? false,
         savedOrder: storedWorkspace?.ungroupedOrder,
+        savedOrderAt: storedWorkspace?.ungroupedOrderAt,
       })
     }
     const status = sectionStatus(visible.map(summary => sessionNode(

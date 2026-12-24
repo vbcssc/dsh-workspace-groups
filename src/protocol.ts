@@ -18,12 +18,18 @@ export interface GroupRecord {
   readonly sessionIds: readonly string[]
   /** Manual display order of this group's sessions; absent until a drop records one. */
   readonly order?: readonly string[]
+  /** Host time (epoch ms) when `order` was last authored; user-message promotions after it lift rows above the saved order. */
+  readonly orderAt?: number
 }
 
 export interface WorkspaceGroupsState {
   readonly groups: readonly GroupRecord[]
   /** Manual display order of ungrouped sessions; absent until a drop records one. */
   readonly ungroupedOrder?: readonly string[]
+  /** Host time (epoch ms) when `ungroupedOrder` was last authored; user-message promotions after it lift rows above the saved order. */
+  readonly ungroupedOrderAt?: number
+  /** Host times (epoch ms) of user-message promotions not yet superseded by a manual drop. */
+  readonly promoted?: Readonly<Record<string, number>>
 }
 
 /** The complete persisted document. */
@@ -47,6 +53,7 @@ export type GroupCommand =
     readonly groupId: string | null
     readonly order: readonly string[]
   }
+  | { readonly type: "session.promote"; readonly workspaceId: string; readonly sessionId: string }
   | { readonly type: "session.remove"; readonly sessionId: string }
 
 export type GroupErrorCode = "invalid" | "unknown_workspace" | "unknown_group"
@@ -85,6 +92,21 @@ function parseOrderIds(raw: unknown, allowed?: ReadonlySet<string>): string[] | 
   return ids
 }
 
+function parseOrderTimestamp(raw: unknown): number | undefined {
+  return typeof raw === "number" && Number.isFinite(raw) && raw >= 0 ? Math.floor(raw) : undefined
+}
+
+function parsePromotions(raw: unknown): Record<string, number> | undefined {
+  if (!isRecord(raw)) return undefined
+  const promoted: Record<string, number> = {}
+  for (const [sessionId, rawTime] of Object.entries(raw)) {
+    if (!isNonEmptyString(sessionId)) continue
+    const at = parseOrderTimestamp(rawTime)
+    if (at !== undefined) promoted[sessionId] = at
+  }
+  return Object.keys(promoted).length === 0 ? undefined : promoted
+}
+
 function dedupeOrder(order: readonly string[] | undefined): string[] | undefined {
   if (order === undefined) return undefined
   const seen = new Set<string>()
@@ -95,6 +117,17 @@ function dedupeOrder(order: readonly string[] | undefined): string[] | undefined
     ids.push(id)
   }
   return ids
+}
+
+/** Drop promotion entries that no longer apply; returns the same map when every entry stays. */
+function filterPromotions(
+  promoted: Readonly<Record<string, number>> | undefined,
+  keep: (sessionId: string) => boolean,
+): Readonly<Record<string, number>> | undefined {
+  if (promoted === undefined) return undefined
+  const entries = Object.entries(promoted).filter(([sessionId]) => keep(sessionId))
+  if (entries.length === Object.keys(promoted).length) return promoted
+  return entries.length === 0 ? undefined : Object.fromEntries(entries)
 }
 
 /**
@@ -148,10 +181,22 @@ export function parseState(raw: unknown): GroupState | null {
         sessionIds.push(sessionId)
       }
       const order = parseOrderIds(groupRaw["order"], new Set(sessionIds))
-      groups.push({ id, name: trimmed, sessionIds, ...(order === undefined ? {} : { order }) })
+      const orderAt = order === undefined ? undefined : parseOrderTimestamp(groupRaw["orderAt"])
+      groups.push({
+        id, name: trimmed, sessionIds,
+        ...(order === undefined ? {} : { order }),
+        ...(orderAt === undefined ? {} : { orderAt }),
+      })
     }
     const ungroupedOrder = parseOrderIds(workspaceRaw["ungroupedOrder"])
-    workspaces[workspaceId] = { groups, ...(ungroupedOrder === undefined ? {} : { ungroupedOrder }) }
+    const ungroupedOrderAt = ungroupedOrder === undefined ? undefined : parseOrderTimestamp(workspaceRaw["ungroupedOrderAt"])
+    const promoted = parsePromotions(workspaceRaw["promoted"])
+    workspaces[workspaceId] = {
+      groups,
+      ...(ungroupedOrder === undefined ? {} : { ungroupedOrder }),
+      ...(ungroupedOrderAt === undefined ? {} : { ungroupedOrderAt }),
+      ...(promoted === undefined ? {} : { promoted }),
+    }
   }
   return { version: GROUP_STATE_VERSION, revision, workspaces }
 }
@@ -222,6 +267,11 @@ export function parseCommand(raw: unknown): GroupCommand {
       }
       return { type, workspaceId, sessionId, groupId: groupIdRaw, order }
     }
+    case "session.promote": {
+      const workspaceId = requireField(raw, "workspaceId")
+      const sessionId = requireField(raw, "sessionId")
+      return { type, workspaceId, sessionId }
+    }
     case "session.remove": {
       const sessionId = requireField(raw, "sessionId")
       return { type, sessionId }
@@ -246,10 +296,11 @@ export function parseCommandRequest(raw: unknown): GroupCommand {
  * @param state - current state; never mutated.
  * @param command - validated command.
  * @param newGroupId - id factory for group.create.
+ * @param now - clock used when saving or prepending a manual order.
  * @returns the next state with revision incremented.
  * @throws {GroupError} with semantic refusal codes.
  */
-export function reduce(state: GroupState, command: GroupCommand, newGroupId: () => string): GroupState {
+export function reduce(state: GroupState, command: GroupCommand, newGroupId: () => string, now: () => number = Date.now): GroupState {
   const workspaces: Record<string, WorkspaceGroupsState> = { ...state.workspaces }
   const workspaceOf = (workspaceId: string): WorkspaceGroupsState => {
     const workspace = workspaces[workspaceId]
@@ -308,25 +359,41 @@ export function reduce(state: GroupState, command: GroupCommand, newGroupId: () 
         const order = group.order?.filter(id => id !== command.sessionId)
         return { ...group, sessionIds, ...(order === undefined ? {} : { order }) }
       })
+      let promoted = filterPromotions(workspace.promoted, id => id !== command.sessionId)
       if (command.groupId !== null) {
         const target = groups.find(group => group.id === command.groupId)
         if (target === undefined) throw new GroupError("unknown_group", `unknown group: ${command.groupId}`)
         target.sessionIds = [...target.sessionIds, command.sessionId]
-        if (target.order !== undefined) target.order = [...target.order, command.sessionId]
+        // A newly assigned session is a fresh arrival: lead the saved order so it is not buried under older manual positions.
+        if (target.order !== undefined) {
+          target.order = [command.sessionId, ...target.order]
+          target.orderAt = now()
+          const members = new Set(target.sessionIds)
+          promoted = filterPromotions(promoted, id => !members.has(id))
+        }
       }
-      const ungroupedOrder = workspace.ungroupedOrder?.filter(id => id !== command.sessionId)
+      const filteredUngroupedOrder = workspace.ungroupedOrder?.filter(id => id !== command.sessionId)
+      const ungroupedOrder = filteredUngroupedOrder === undefined
+        ? undefined
+        : command.groupId === null ? [command.sessionId, ...filteredUngroupedOrder] : filteredUngroupedOrder
+      let ungroupedOrderAt = ungroupedOrder === undefined ? undefined : workspace.ungroupedOrderAt
+      if (ungroupedOrder !== undefined && command.groupId === null) {
+        ungroupedOrderAt = now()
+        const grouped = new Set(groups.flatMap(group => group.sessionIds))
+        promoted = filterPromotions(promoted, id => grouped.has(id))
+      }
       workspaces[command.workspaceId] = {
-        ...workspace,
         groups,
-        ...(ungroupedOrder === undefined
-          ? {}
-          : { ungroupedOrder: command.groupId === null ? [...ungroupedOrder, command.sessionId] : ungroupedOrder }),
+        ...(ungroupedOrder === undefined ? {} : { ungroupedOrder }),
+        ...(ungroupedOrderAt === undefined ? {} : { ungroupedOrderAt }),
+        ...(promoted === undefined ? {} : { promoted }),
       }
       break
     }
     case "session.place": {
       const workspace = workspaceOf(command.workspaceId)
       if (command.groupId !== null) indexOfGroup(workspace.groups, command.groupId)
+      const placedAt = now()
       const deduped = dedupeOrder(command.order) ?? []
       const requested = deduped.includes(command.sessionId) ? deduped : [...deduped, command.sessionId]
       const groups = workspace.groups.map(group => {
@@ -338,7 +405,7 @@ export function reduce(state: GroupState, command: GroupCommand, newGroupId: () 
           const members = new Set(nextSessionIds)
           const accepted = requested.filter(id => members.has(id))
           const order = [...accepted, ...nextSessionIds.filter(id => !accepted.includes(id))]
-          return { ...group, sessionIds: nextSessionIds, order }
+          return { ...group, sessionIds: nextSessionIds, order, orderAt: placedAt }
         }
         const order = group.order?.filter(id => id !== command.sessionId)
         return {
@@ -350,10 +417,33 @@ export function reduce(state: GroupState, command: GroupCommand, newGroupId: () 
       const ungroupedOrder = command.groupId === null
         ? requested
         : workspace.ungroupedOrder?.filter(id => id !== command.sessionId)
+      const ungroupedOrderAt = ungroupedOrder === undefined
+        ? undefined
+        : command.groupId === null ? placedAt : workspace.ungroupedOrderAt
+      let promoted = filterPromotions(workspace.promoted, id => id !== command.sessionId)
+      if (command.groupId !== null) {
+        // The drop saved the target section's current display order, including any rows a user message had lifted.
+        const placedGroup = groups.find(group => group.id === command.groupId)
+        const members = new Set(placedGroup?.sessionIds ?? [])
+        promoted = filterPromotions(promoted, id => !members.has(id))
+      } else {
+        const grouped = new Set(groups.flatMap(group => group.sessionIds))
+        promoted = filterPromotions(promoted, id => grouped.has(id))
+      }
       workspaces[command.workspaceId] = {
-        ...workspace,
         groups,
         ...(ungroupedOrder === undefined ? {} : { ungroupedOrder }),
+        ...(ungroupedOrderAt === undefined ? {} : { ungroupedOrderAt }),
+        ...(promoted === undefined ? {} : { promoted }),
+      }
+      break
+    }
+    case "session.promote": {
+      const workspace = workspaceOf(command.workspaceId)
+      const at = now()
+      workspaces[command.workspaceId] = {
+        ...workspace,
+        promoted: { ...workspace.promoted, [command.sessionId]: at },
       }
       break
     }
@@ -374,11 +464,18 @@ export function reduce(state: GroupState, command: GroupCommand, newGroupId: () 
         })
         const ungroupedOrder = workspace.ungroupedOrder?.filter(id => id !== command.sessionId)
         if (ungroupedOrder !== undefined && ungroupedOrder.length !== workspace.ungroupedOrder?.length) changed = true
+        let promoted = workspace.promoted
+        if (promoted !== undefined && Object.prototype.hasOwnProperty.call(promoted, command.sessionId)) {
+          changed = true
+          const remaining = Object.entries(promoted).filter(([id]) => id !== command.sessionId)
+          promoted = remaining.length === 0 ? undefined : Object.fromEntries(remaining)
+        }
         if (!changed) continue
         workspaces[workspaceId] = {
-          ...workspace,
           groups,
           ...(ungroupedOrder === undefined ? {} : { ungroupedOrder }),
+          ...(workspace.ungroupedOrderAt === undefined ? {} : { ungroupedOrderAt: workspace.ungroupedOrderAt }),
+          ...(promoted === undefined ? {} : { promoted }),
         }
       }
       break

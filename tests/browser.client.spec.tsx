@@ -565,8 +565,8 @@ describe("WorkspaceGroupsBrowser", () => {
     await waitFor(() => { expect(deleteActions.closeWorkspaceEditors).toHaveBeenCalled() })
   })
 
-  it("raises the section watermark by five or to show-all and collapses back to zero", () => {
-    const many = Array.from({ length: 8 }, (_value, index) => {
+  it("shows ten rows by default; overflow reveals all and collapse resets to the baseline", () => {
+    const many = Array.from({ length: 12 }, (_value, index) => {
       const id = `m${index + 1}`
       return sessionFixture(id, `Many ${index + 1}`, 1000 + index)
     })
@@ -583,10 +583,10 @@ describe("WorkspaceGroupsBrowser", () => {
       controller: { status: "ready", state, revision: 1, error: null },
     })
     const section = mustQuery<HTMLElement>(first.container, '.dsh-wg-section[data-group-id="g1"]')
-    expect(section.querySelectorAll("[data-session-id]")).toHaveLength(5)
+    expect(section.querySelectorAll("[data-session-id]")).toHaveLength(10)
     const overflow = section.querySelector(".dsh-wg-overflow")
     if (overflow === null) throw new Error("missing overflow button")
-    expect(overflow.textContent).toBe(t("overflowButton", { n: 3 }))
+    expect(overflow.textContent).toBe(t("overflowButton", { n: 2 }))
     expect(overflow.getAttribute("data-overflow-key")).toBe(groupWatermarkKey("g1"))
     fireEvent.click(overflow)
     expect(actions.setWatermark).toHaveBeenCalledWith(groupWatermarkKey("g1"), WATERMARK_SHOW_ALL)
@@ -599,7 +599,7 @@ describe("WorkspaceGroupsBrowser", () => {
       view: viewFixture({ watermarks: { [groupWatermarkKey("g1")]: WATERMARK_SHOW_ALL } }),
     })
     const expandedSection = mustQuery<HTMLElement>(second.container, '.dsh-wg-section[data-group-id="g1"]')
-    expect(expandedSection.querySelectorAll("[data-session-id]")).toHaveLength(8)
+    expect(expandedSection.querySelectorAll("[data-session-id]")).toHaveLength(12)
     const collapse = expandedSection.querySelector(".dsh-wg-overflow")
     if (collapse === null) throw new Error("missing collapse button")
     expect(collapse.textContent).toBe(t("overflowCollapse"))

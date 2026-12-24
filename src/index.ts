@@ -11,6 +11,7 @@ import {
   GROUP_COMMANDS_PATH, GROUP_STATE_PATH, SESSION_RELEASE_PATH, GroupError, parseCommandRequest,
   type GroupCommand, type GroupState,
 } from "./protocol.ts"
+import { registerUserMessagePromotion } from "./session-promotion.ts"
 import { releaseAttachedSession } from "./session-release.ts"
 import { GroupStore, defaultStatePath } from "./store.ts"
 
@@ -180,6 +181,10 @@ type ConnectionContext = Context & { connection: ConnectionLike }
 export function apply(ctx: Context, config?: Config): void {
   const store = new GroupStore(config?.path ?? defaultStatePath(), ctx.logger)
   const ready = store.open()
+  ctx.effect(() => registerUserMessagePromotion(ctx, store, {
+    ready,
+    log: (message) => { ctx.logger.warn(message) },
+  }), "workspace-groups: user message promotion")
   ctx.inject(["connection"], (connectionCtx) => {
     const connection = connectionCtx as ConnectionContext
     const handlers = createHandlers(store, ready, (error) => {

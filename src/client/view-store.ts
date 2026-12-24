@@ -1,7 +1,7 @@
 /**
- * Presentation preferences kept in browser storage. Group membership never
- * lives here: only expansion, collapse, archived filter, and how many extra
- * rows each section revealed past its watermark.
+ * Presentation preferences. Group membership never lives here. Expansion,
+ * collapse, and the archived filter persist in browser storage; session-row
+ * watermarks stay in memory so a reload starts from the default view.
  */
 
 export type ArchivedFilter = "default" | "show" | "only"
@@ -43,15 +43,6 @@ function booleanMap(value: unknown): Record<string, boolean> {
   return result
 }
 
-function watermarkMap(value: unknown): Record<string, number> {
-  const result: Record<string, number> = {}
-  if (!isRecord(value)) return result
-  for (const [key, entry] of Object.entries(value)) {
-    if (typeof entry === "number" && Number.isSafeInteger(entry) && entry >= 0 && key !== "") result[key] = entry
-  }
-  return result
-}
-
 /**
  * Turn a stored string into usable preferences, dropping invalid fields
  * individually so one stale value does not discard the rest.
@@ -73,7 +64,7 @@ export function parseViewState(raw: string | null): ViewState {
     groupCollapsed: booleanMap(value["groupCollapsed"]),
     ungroupedCollapsed: booleanMap(value["ungroupedCollapsed"]),
     archivedFilter: archived === "show" || archived === "only" || archived === "default" ? archived : "default",
-    watermarks: watermarkMap(value["watermarks"]),
+    watermarks: {},
   }
 }
 
@@ -115,7 +106,13 @@ export class ViewStore {
     for (const listener of [...this.listeners]) listener()
     if (this.storage === undefined) return
     try {
-      this.storage.setItem(this.key, JSON.stringify(next))
+      const persisted = {
+        workspaceExpanded: next.workspaceExpanded,
+        groupCollapsed: next.groupCollapsed,
+        ungroupedCollapsed: next.ungroupedCollapsed,
+        archivedFilter: next.archivedFilter,
+      }
+      this.storage.setItem(this.key, JSON.stringify(persisted))
     } catch {
       // A full or disabled store costs persistence, not the live view.
     }
@@ -150,7 +147,21 @@ export class ViewStore {
     this.write({ ...this.snapshot, archivedFilter: filter })
   }
 
-  /** Collapse every listed workspace, group, ungrouped section, and the stray section. */
+  /** Drop the revealed-row counts of the named sections so they reopen at their default size. */
+  clearWatermarks(sectionKeys: readonly string[]): void {
+    if (sectionKeys.length === 0) return
+    const drop = new Set(sectionKeys)
+    let changed = false
+    const watermarks: Record<string, number> = {}
+    for (const [key, value] of Object.entries(this.snapshot.watermarks)) {
+      if (drop.has(key)) changed = true
+      else watermarks[key] = value
+    }
+    if (!changed) return
+    this.write({ ...this.snapshot, watermarks })
+  }
+
+  /** Collapse every listed workspace, group, ungrouped section, and the stray section; revealed rows reset. */
   collapseAll(
     workspaceIds: readonly string[],
     groupIds: readonly string[],
@@ -166,6 +177,7 @@ export class ViewStore {
       workspaceExpanded: collapsed(workspaceIds, false),
       groupCollapsed: collapsed(groupIds, true),
       ungroupedCollapsed: collapsed(ungroupedSectionKeys, true),
+      watermarks: {},
     })
   }
 
